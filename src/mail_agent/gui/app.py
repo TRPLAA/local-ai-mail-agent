@@ -26,6 +26,7 @@ class AppController:
         self.window = None
         self._busy = False
         self._lm_busy = False
+        self._shutting_down = False
         self.lm_runtime = LmStudioRuntime()
         self.reload_engine()
 
@@ -56,6 +57,8 @@ class AppController:
         self.reload_engine()
 
     def ensure_lm_studio(self, progress=None) -> RuntimeResult:
+        if self._shutting_down:
+            return RuntimeResult(ok=False, message="Агент завершает работу")
         if self._lm_busy:
             return RuntimeResult(ok=False, message="LM Studio уже запускается")
         self._lm_busy = True
@@ -63,6 +66,9 @@ class AppController:
         try:
             settings = self.storage.load_settings()
             result = self.lm_runtime.ensure_ready(settings, progress=report)
+            if self._shutting_down:
+                self.lm_runtime.unload_model(result.model_key or settings.lm_studio_model)
+                return RuntimeResult(ok=True, message="Агент завершает работу, модель выгружается")
             if result.model_key:
                 settings.lm_studio_model = result.model_key
                 self.storage.save_settings(settings)
@@ -123,6 +129,16 @@ class AppController:
         self.engine.answer_question(question_id, action, provider)
         self._status("Решение сохранено. Проверьте предложенное правило на вкладке «Правила».")
 
+    def unload_lm_model(self) -> RuntimeResult:
+        self._shutting_down = True
+        settings = self.storage.load_settings()
+        try:
+            result = self.lm_runtime.unload_model(settings.lm_studio_model)
+        except Exception as exc:
+            result = RuntimeResult(ok=False, message=f"Не удалось выгрузить модель: {exc}")
+        self._status(result.message)
+        return result
+
     def _status(self, text: str) -> None:
         if self.window:
             self.window.set_status(text)
@@ -141,6 +157,7 @@ def run_app() -> int:
     controller.attach_window(window)
     window.show()
     window.start_lm_studio_bootstrap()
+    app.aboutToQuit.connect(window.shutdown_agent)
     return app.exec()
 
 

@@ -137,7 +137,13 @@ class FakeRunner:
             self.loaded = [args[2]]
             return CommandResult(0, f"loaded {args[2]}")
         if "unload" in args:
-            self.loaded = []
+            if "--all" in args or "-a" in args or len(args) < 3:
+                self.loaded = []
+            else:
+                target = args[2]
+                self.loaded = [
+                    key for key in self.loaded if target not in key and key not in target
+                ]
             return CommandResult(0, "unloaded")
         return CommandResult(1, "", f"unexpected: {joined}")
 
@@ -224,6 +230,38 @@ def test_runtime_uses_manual_model_when_autoselect_disabled(tmp_path):
         AppSettings(auto_select_lm_model=False, lm_studio_model="google/gemma-4-e4b")
     )
     assert result.model_key == "google/gemma-4-e4b"
+
+
+def test_runtime_unloads_agent_model(tmp_path):
+    runner = FakeRunner()
+    runner.running = True
+    runner.server_on = True
+    runner.loaded = ["qwen/qwen3.5-9b", "google/gemma-4-e4b"]
+    runtime = LmStudioRuntime(
+        runner=runner,
+        lms_path=tmp_path / "lms.exe",
+        app_path=tmp_path / "LM Studio.exe",
+    )
+    (tmp_path / "lms.exe").write_text("", encoding="utf-8")
+
+    result = runtime.unload_model("qwen/qwen3.5-9b")
+    assert result.ok is True
+    assert runner.loaded == ["google/gemma-4-e4b"]
+    assert any(command[1] == "unload" and command[2] == "qwen/qwen3.5-9b" for command in runner.commands)
+
+
+def test_runtime_unload_is_noop_when_nothing_loaded(tmp_path):
+    runner = FakeRunner()
+    runner.running = True
+    runtime = LmStudioRuntime(
+        runner=runner,
+        lms_path=tmp_path / "lms.exe",
+    )
+    (tmp_path / "lms.exe").write_text("", encoding="utf-8")
+
+    result = runtime.unload_model("qwen/qwen3.5-9b")
+    assert result.ok is True
+    assert not any(len(command) > 1 and command[1] == "unload" for command in runner.commands)
 
 
 def test_runtime_errors_when_no_llm_models(tmp_path):

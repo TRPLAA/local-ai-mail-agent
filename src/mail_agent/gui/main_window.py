@@ -240,7 +240,7 @@ class MainWindow(QMainWindow):
         quit_action = QAction("Выход", self)
         open_action.triggered.connect(self.show_normal)
         poll_action.triggered.connect(self.controller.poll_mail)
-        quit_action.triggered.connect(QApplication.instance().quit)
+        quit_action.triggered.connect(self.quit_application)
         menu.addAction(open_action)
         menu.addAction(poll_action)
         menu.addAction(quit_action)
@@ -262,6 +262,19 @@ class MainWindow(QMainWindow):
         event.ignore()
         self.hide()
         self.tray.showMessage("Local AI Mail Agent", "Приложение продолжает работать в трее.")
+
+    def quit_application(self) -> None:
+        self.shutdown_agent()
+        QApplication.instance().quit()
+
+    def shutdown_agent(self) -> None:
+        if getattr(self, "_shutdown_done", False):
+            return
+        self._shutdown_done = True
+        if self._lm_thread and self._lm_thread.isRunning():
+            self._lm_thread.wait(8000)
+        self.controller.unload_lm_model()
+        self.tray.hide()
 
     def append_log(self, text: str) -> None:
         self.log_view.append(text)
