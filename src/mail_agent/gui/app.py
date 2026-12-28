@@ -22,6 +22,7 @@ from mail_agent.storage import Storage
 @dataclass
 class PollResult:
     status: str
+    short_status: str
     processed: int = 0
     asked: int = 0
     errors: list[str] = field(default_factory=list)
@@ -95,25 +96,28 @@ class AppController:
 
     def poll_mail(self, progress=None) -> PollResult:
         if self._shutting_down:
-            return PollResult(status="Агент завершает работу")
+            return PollResult(status="Агент завершает работу", short_status="Остановлено")
         if self._busy:
-            return PollResult(status="Проверка почты уже выполняется")
+            return PollResult(status="Проверка почты уже выполняется", short_status="Уже проверяю")
         self._busy = True
         report_progress = progress or (lambda _text: None)
         try:
-            report_progress("Проверяю новые письма...")
+            report_progress("Проверяю...")
             self.reload_engine()
             online = self.engine.classifier.client.is_available()
             accounts = [account for account in self.storage.list_accounts() if account.enabled]
             if not accounts:
-                return PollResult(status="Добавьте хотя бы один почтовый аккаунт.")
+                return PollResult(
+                    status="Добавьте хотя бы один почтовый аккаунт.",
+                    short_status="Нет аккаунта",
+                )
             asked = 0
             processed = 0
             errors: list[str] = []
             for account in accounts:
                 if self._shutting_down:
                     break
-                report_progress(f"Проверяю ящик {account.email}...")
+                report_progress(f"Проверяю {account.email}...")
                 provider = ImapMailProvider(account, self.secrets)
                 try:
                     report = self.engine.process_account(account, provider)
@@ -127,7 +131,24 @@ class AppController:
             status = f"{lm_text}. Обработано: {processed}. Вопросов: {asked}."
             if errors:
                 status += " Ошибки: " + "; ".join(errors)
-            return PollResult(status=status, processed=processed, asked=asked, errors=errors)
+                short = f"Ошибка, обработано {processed}"
+            elif processed == 0 and asked == 0:
+                short = "Новых писем нет"
+            else:
+                short = f"Готово: {processed} писем, вопросов {asked}"
+            return PollResult(
+                status=status,
+                short_status=short,
+                processed=processed,
+                asked=asked,
+                errors=errors,
+            )
+        except Exception as exc:
+            return PollResult(
+                status=f"Не удалось проверить почту: {exc}",
+                short_status="Ошибка проверки",
+                errors=[str(exc)],
+            )
         finally:
             self._busy = False
 

@@ -49,12 +49,14 @@ def test_startup_mail_poll_waits_for_lm_studio(tmp_path, monkeypatch):
     window.start_mail_poll_after_startup()
     assert window._startup_poll_pending is True
     assert window._mail_thread is None
+    assert window.poll_status_label.text() == "Жду LM Studio"
     window._on_lm_studio_ready(type("Result", (), {"ok": True, "message": "LM Studio готов"})())
     assert window._startup_poll_pending is False
     assert window._mail_thread is not None
     window._mail_thread.wait(3000)
     app.processEvents()
     assert window.poll_btn.isEnabled()
+    assert window.poll_status_label.text()
     window.tray.hide()
     window.hide()
 
@@ -66,12 +68,16 @@ def test_poll_button_starts_background_check(tmp_path, monkeypatch):
     controller = AppController()
     window = MainWindow(controller)
     window.show()
+    page = window.tabs.widget(0)
+    row = page.layout().itemAt(1).layout()
+    assert row.itemAt(0).widget() is window.poll_btn
+    assert row.itemAt(1).widget() is window.poll_status_label
     window.poll_btn.click()
     app.processEvents()
     assert window._mail_thread is not None
     window._mail_thread.wait(3000)
     app.processEvents()
     assert window.poll_btn.isEnabled()
-    assert "аккаунт" in window.status_label.text().lower()
+    assert window.poll_status_label.text() == "Нет аккаунта"
     window.tray.hide()
     window.hide()

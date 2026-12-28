@@ -121,14 +121,16 @@ class MainWindow(QMainWindow):
         settings = self.controller.storage.load_settings()
         if settings.auto_start_lm_studio:
             self._startup_poll_pending = True
+            self.set_poll_status("Жду LM Studio")
             return
         self.start_mail_poll()
 
     def start_mail_poll(self) -> None:
         if self._mail_thread and self._mail_thread.isRunning():
-            self.set_status("Проверка почты уже выполняется")
+            self.set_poll_status("Уже проверяю")
             return
         self.poll_btn.setEnabled(False)
+        self.set_poll_status("Проверяю...")
         self.set_status("Проверяю новые письма...")
         self.append_log("Запускаю фоновую проверку новых писем")
         self._mail_thread = MailPollThread(self.controller)
@@ -137,14 +139,21 @@ class MainWindow(QMainWindow):
         self._mail_thread.start()
 
     def _on_mail_poll_progress(self, text: str) -> None:
+        self.set_poll_status(text)
         self.set_status(text)
         self.append_log(text)
 
     def _on_mail_poll_finished(self, result) -> None:
         self.poll_btn.setEnabled(True)
-        self.set_status(getattr(result, "status", "Проверка почты завершена"))
-        self.append_log(getattr(result, "status", "Проверка почты завершена"))
+        short = getattr(result, "short_status", "Готово")
+        status = getattr(result, "status", "Проверка почты завершена")
+        self.set_poll_status(short)
+        self.set_status(status)
+        self.append_log(status)
         self.refresh_all()
+
+    def set_poll_status(self, text: str) -> None:
+        self.poll_status_label.setText(text)
 
     def _build_status_tab(self) -> None:
         page = QWidget()
@@ -153,10 +162,15 @@ class MainWindow(QMainWindow):
         self.status_label.setWordWrap(True)
         self.log_view = QTextEdit()
         self.log_view.setReadOnly(True)
+        poll_row = QHBoxLayout()
         self.poll_btn = QPushButton("Проверить почту сейчас")
         self.poll_btn.clicked.connect(self.start_mail_poll)
+        self.poll_status_label = QLabel("Ещё не проверял")
+        self.poll_status_label.setObjectName("poll-status")
+        poll_row.addWidget(self.poll_btn)
+        poll_row.addWidget(self.poll_status_label, 1)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.poll_btn)
+        layout.addLayout(poll_row)
         layout.addWidget(self.log_view)
         self.tabs.addTab(page, "Состояние")
 
