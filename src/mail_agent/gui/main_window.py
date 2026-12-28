@@ -463,7 +463,7 @@ class MainWindow(QMainWindow):
         start_lm_btn = QPushButton("Запустить LM Studio и загрузить модель")
         start_lm_btn.setToolTip(
             "Сразу открывает LM Studio, включает локальный сервер и загружает модель. "
-            "Не меняет сохранённые настройки."
+            "Если программа ещё не готова, делается до 5 попыток. Не меняет сохранённые настройки."
         )
         start_lm_btn.clicked.connect(self.start_lm_studio_bootstrap)
         _add_tipped_row(
