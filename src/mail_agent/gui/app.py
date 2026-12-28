@@ -56,6 +56,7 @@ class AppController:
             self.storage,
             classifier,
             learner=RuleLearner(client),
+            provider_factory=lambda account: ImapMailProvider(account, self.secrets),
         )
 
     def save_account(self, account: Account, password: str) -> None:

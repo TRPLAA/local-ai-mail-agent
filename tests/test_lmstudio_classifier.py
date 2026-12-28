@@ -1,4 +1,5 @@
 import json
+import threading
 
 import httpx
 
@@ -27,13 +28,15 @@ class FakeLm:
         self.error = error
         self.calls = 0
         self.last_system_prompt = ""
+        self._lock = threading.Lock()
 
     def is_available(self) -> bool:
         return self.available
 
     def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
-        self.calls += 1
-        self.last_system_prompt = system_prompt
+        with self._lock:
+            self.calls += 1
+            self.last_system_prompt = system_prompt
         if self.error:
             raise self.error
         return self.payload

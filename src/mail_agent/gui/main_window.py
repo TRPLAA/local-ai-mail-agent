@@ -92,6 +92,23 @@ class MailPollThread(QThread):
         self.finished_with_result.emit(result)
 
 
+class QuestionAnswerThread(QThread):
+    finished_with_result = Signal(object)
+
+    def __init__(self, controller, question_ids: list[str], action: str) -> None:
+        super().__init__()
+        self.controller = controller
+        self.question_ids = question_ids
+        self.action = action
+
+    def run(self) -> None:
+        try:
+            self.controller.answer_questions(self.question_ids, self.action)
+            self.finished_with_result.emit({"ok": True, "error": ""})
+        except Exception as exc:
+            self.finished_with_result.emit({"ok": False, "error": str(exc)})
+
+
 class MainWindow(QMainWindow):
     def __init__(self, controller) -> None:
         super().__init__()
@@ -111,6 +128,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.start_mail_poll)
         self._lm_thread = None
         self._mail_thread = None
+        self._answer_thread = None
         self._startup_poll_pending = False
         self._restart_timer()
 
@@ -450,6 +468,9 @@ class MainWindow(QMainWindow):
         self.mail_limit_spin = QSpinBox()
         self.mail_limit_spin.setRange(1, 10000)
         self.mail_limit_spin.setValue(250)
+        self.parallel_workers_spin = QSpinBox()
+        self.parallel_workers_spin.setRange(1, 16)
+        self.parallel_workers_spin.setValue(4)
         self.autostart_check = QCheckBox("Запускать вместе с Windows")
         self.lm_autostart_check = QCheckBox("Запускать LM Studio при старте агента")
         self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
@@ -501,6 +522,14 @@ class MainWindow(QMainWindow):
             self.mail_limit_spin,
             "Сколько самых новых неотсортированных писем брать за одну проверку. "
             "Остальные ждут следующей. Меньше лимит — проверка быстрее, больше — обрабатывается больше писем сразу.",
+        )
+        _add_tipped_row(
+            form,
+            "Параллельная обработка",
+            self.parallel_workers_spin,
+            "Сколько писем и ваших решений агент обрабатывает одновременно. "
+            "1 — по очереди. Больше потоков ускоряет разбор и применение действий, "
+            "но сильнее нагружает LM Studio и почтовый сервер.",
         )
         self.autostart_check.setToolTip(
             "Добавляет агент в автозагрузку Windows. Влияет только на запуск после входа в систему, не на сортировку писем."
@@ -585,6 +614,8 @@ class MainWindow(QMainWindow):
             self._lm_thread.wait(8000)
         if self._mail_thread and self._mail_thread.isRunning():
             self._mail_thread.wait(8000)
+        if self._answer_thread and self._answer_thread.isRunning():
+            self._answer_thread.wait(8000)
         self.controller.unload_lm_model()
         self.tray.hide()
 
@@ -648,6 +679,7 @@ class MainWindow(QMainWindow):
         self.threshold_spin.setValue(settings.confidence_threshold)
         self.interval_spin.setValue(settings.poll_interval_seconds)
         self.mail_limit_spin.setValue(settings.mail_load_limit)
+        self.parallel_workers_spin.setValue(settings.parallel_workers)
         self.category_personal_edit.setText(settings.category_personal)
         self.category_receipt_edit.setText(settings.category_receipt)
         self.category_spam_edit.setText(settings.category_spam)
@@ -719,12 +751,26 @@ class MainWindow(QMainWindow):
         if not items:
             QMessageBox.information(self, "Вопросы", "Выберите одно или несколько писем.")
             return
-        try:
-            self.controller.answer_questions([item.data(Qt.UserRole) for item in items], action)
-        except Exception as exc:
-            QMessageBox.warning(self, "Не удалось применить решение", str(exc))
+        if self._answer_thread and self._answer_thread.isRunning():
+            QMessageBox.information(self, "Вопросы", "Предыдущее решение ещё применяется.")
             return
+        question_ids = [item.data(Qt.UserRole) for item in items]
+        self._set_question_buttons_enabled(False)
+        self.set_status(f"Применяю решение к {len(question_ids)} письмам")
+        self.append_log(f"Применяю решение пользователя к {len(question_ids)} письмам")
+        self._answer_thread = QuestionAnswerThread(self.controller, question_ids, action)
+        self._answer_thread.finished_with_result.connect(self._on_answers_finished)
+        self._answer_thread.start()
+
+    def _on_answers_finished(self, result) -> None:
+        self._set_question_buttons_enabled(True)
+        if not result.get("ok"):
+            QMessageBox.warning(self, "Не удалось применить решение", result.get("error") or "Неизвестная ошибка")
         self.refresh_all()
+
+    def _set_question_buttons_enabled(self, enabled: bool) -> None:
+        for button in self.question_action_buttons:
+            button.setEnabled(enabled)
 
     def _show_rule(self, current: QListWidgetItem, _previous=None) -> None:
         if not current:
@@ -797,6 +843,7 @@ class MainWindow(QMainWindow):
             confidence_threshold=float(self.threshold_spin.value()),
             poll_interval_seconds=int(self.interval_spin.value()),
             mail_load_limit=int(self.mail_limit_spin.value()),
+            parallel_workers=int(self.parallel_workers_spin.value()),
             autostart=self.autostart_check.isChecked(),
             auto_start_lm_studio=self.lm_autostart_check.isChecked(),
             auto_select_lm_model=self.lm_autoselect_check.isChecked(),

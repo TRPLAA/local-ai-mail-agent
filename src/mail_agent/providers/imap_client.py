@@ -139,7 +139,12 @@ class ImapMailProvider:
         if status == "OK":
             self.client.select(self.account.inbox_folder)
             return
-        self.client.create(folder)
+        try:
+            self.client.create(folder)
+        except Exception:
+            status, _ = self.client.select(folder)
+            if status != "OK":
+                raise
         self.client.select(self.account.inbox_folder)
 
     def copy_to_folder(self, uid: str, folder: str) -> None:
