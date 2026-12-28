@@ -28,11 +28,15 @@ from mail_agent.models import AppSettings
 
 LM_STUDIO_PROCESS_NAMES = ("LM Studio.exe", "LM Studio")
 DEFAULT_CONTEXT_LENGTH = 8192
+START_ATTEMPTS = 5
+RETRY_PAUSE_SECONDS = 2.0
 ProgressCallback = Callable[[str], None]
 
 
 class LmStudioRuntimeError(Exception):
-    pass
+    def __init__(self, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 @dataclass
@@ -129,6 +133,29 @@ class LmStudioRuntime:
         if not settings.auto_start_lm_studio:
             return RuntimeResult(ok=True, message="Автозапуск LM Studio выключен")
 
+        last_error: Optional[LmStudioRuntimeError] = None
+        for attempt in range(1, START_ATTEMPTS + 1):
+            if attempt > 1:
+                report(f"Повтор {attempt} из {START_ATTEMPTS}: запускаю LM Studio и загружаю модель")
+            try:
+                return self._prepare_once(settings, report)
+            except LmStudioRuntimeError as exc:
+                if not _is_retryable_startup_error(exc):
+                    raise
+                last_error = exc
+                report(f"Попытка {attempt} из {START_ATTEMPTS} не удалась: {exc}")
+                if attempt == START_ATTEMPTS:
+                    raise LmStudioRuntimeError(
+                        f"{exc}. Сделано попыток: {START_ATTEMPTS}"
+                    ) from exc
+                self.sleeper(RETRY_PAUSE_SECONDS)
+        raise last_error or LmStudioRuntimeError("Не удалось подготовить LM Studio")
+
+    def _prepare_once(
+        self,
+        settings: AppSettings,
+        report: ProgressCallback,
+    ) -> RuntimeResult:
         lms = self._resolve_lms()
         started_app = False
         if not self._lm_studio_running():
@@ -155,7 +182,8 @@ class LmStudioRuntime:
                 details = (result.stderr or result.stdout).strip()
                 raise LmStudioRuntimeError(
                     "Не удалось запустить сервер LM Studio"
-                    + (f": {details}" if details else "")
+                    + (f": {details}" if details else ""),
+                    retryable=True,
                 )
             started_server = True
             self._wait_until(
@@ -197,7 +225,8 @@ class LmStudioRuntime:
             details = (result.stderr or result.stdout).strip()
             raise LmStudioRuntimeError(
                 "Не удалось получить список моделей LM Studio"
-                + (f": {details}" if details else "")
+                + (f": {details}" if details else ""),
+                retryable=True,
             )
         payload = _parse_json_payload(result.stdout)
         if not isinstance(payload, list):
@@ -324,7 +353,8 @@ class LmStudioRuntime:
             details = (result.stderr or result.stdout).strip()
             raise LmStudioRuntimeError(
                 f"Не удалось загрузить модель {model_key}"
-                + (f": {details}" if details else "")
+                + (f": {details}" if details else ""),
+                retryable=True,
             )
         self._wait_until(
             lambda: model_key in self.loaded_model_keys()
@@ -381,7 +411,7 @@ class LmStudioRuntime:
             if predicate():
                 return
             self.sleeper(0.5)
-        raise LmStudioRuntimeError(f"Не дождался запуска {label}")
+        raise LmStudioRuntimeError(f"Не дождался запуска {label}", retryable=True)
 
 
 def find_lms_executable() -> Optional[Path]:
@@ -458,6 +488,13 @@ def _parse_json_payload(text: str):
             raise LmStudioRuntimeError("LM Studio вернул ответ без JSON")
         start = min(starts)
         return json.loads(raw[start:])
+
+
+def _is_retryable_startup_error(exc: LmStudioRuntimeError) -> bool:
+    if exc.retryable:
+        return True
+    text = str(exc)
+    return text.startswith("Не удалось загрузить модель") or text.startswith("Не дождался запуска")
 
 
 def _any_loaded_matches(loaded: list[str], model_key: str) -> bool:

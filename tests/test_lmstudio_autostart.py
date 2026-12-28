@@ -118,6 +118,7 @@ class FakeRunner:
         self.server_on = False
         self.loaded: list[str] = []
         self.models = [GEMMA_E4B, GEMMA_26B, QWEN_9B, EMBEDDING]
+        self.load_failures_left = 0
 
     def run(self, args: list[str], timeout: float = 60.0) -> CommandResult:
         self.commands.append(args)
@@ -142,6 +143,9 @@ class FakeRunner:
             payload = [{"modelKey": key} for key in self.loaded]
             return CommandResult(0, json.dumps(payload))
         if "load" in args:
+            if self.load_failures_left:
+                self.load_failures_left -= 1
+                return CommandResult(1, "", "model not ready")
             self.loaded = [args[2]]
             return CommandResult(0, f"loaded {args[2]}")
         if "unload" in args:
@@ -270,6 +274,54 @@ def test_runtime_unload_is_noop_when_nothing_loaded(tmp_path):
     result = runtime.unload_model("qwen/qwen3.5-9b")
     assert result.ok is True
     assert not any(len(command) > 1 and command[1] == "unload" for command in runner.commands)
+
+
+def test_runtime_retries_model_load_until_lm_studio_is_ready(tmp_path):
+    runner = FakeRunner()
+    runner.load_failures_left = 2
+    progress = []
+    runtime = LmStudioRuntime(
+        runner=runner,
+        hardware_detector=lambda: HardwareProfile(ram_gb=32, vram_gb=16),
+        sleeper=lambda _seconds: None,
+        http_get=lambda _url: 200 if runner.server_on else (_ for _ in ()).throw(ConnectionError()),
+        lms_path=tmp_path / "lms.exe",
+        app_path=tmp_path / "LM Studio.exe",
+    )
+    (tmp_path / "lms.exe").write_text("", encoding="utf-8")
+    (tmp_path / "LM Studio.exe").write_text("", encoding="utf-8")
+
+    result = runtime.ensure_ready(AppSettings(), progress=progress.append)
+
+    assert result.ok is True
+    assert result.model_key == "qwen/qwen3.5-9b"
+    assert sum(1 for command in runner.commands if len(command) > 1 and command[1] == "load") == 3
+    assert any("Попытка 1 из 5" in text for text in progress)
+    assert any("Повтор 2 из 5" in text for text in progress)
+
+
+def test_runtime_stops_after_five_failed_model_loads(tmp_path):
+    runner = FakeRunner()
+    runner.load_failures_left = 20
+    runtime = LmStudioRuntime(
+        runner=runner,
+        hardware_detector=lambda: HardwareProfile(ram_gb=32, vram_gb=16),
+        sleeper=lambda _seconds: None,
+        http_get=lambda _url: 200 if runner.server_on else (_ for _ in ()).throw(ConnectionError()),
+        lms_path=tmp_path / "lms.exe",
+        app_path=tmp_path / "LM Studio.exe",
+    )
+    (tmp_path / "lms.exe").write_text("", encoding="utf-8")
+    (tmp_path / "LM Studio.exe").write_text("", encoding="utf-8")
+
+    try:
+        runtime.ensure_ready(AppSettings())
+        raised = None
+    except LmStudioRuntimeError as exc:
+        raised = exc
+    assert raised is not None
+    assert "Сделано попыток: 5" in str(raised)
+    assert sum(1 for command in runner.commands if len(command) > 1 and command[1] == "load") == 10
 
 
 def test_runtime_errors_when_no_llm_models(tmp_path):
