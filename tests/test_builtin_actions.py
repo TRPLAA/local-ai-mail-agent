@@ -25,7 +25,7 @@ def _setup(provider_name="gmail"):
     return account, provider, message, ActionExecutor()
 
 
-def test_personal_marks_and_does_not_trash():
+def test_personal_moves_to_personal_folder_and_does_not_trash():
     account, provider, message, executor = _setup("yandex")
     result = executor.apply(
         provider,
@@ -35,12 +35,14 @@ def test_personal_marks_and_does_not_trash():
     )
     assert result == "personal"
     assert message.uid in provider.mailbox.folders[account.personal_folder]
-    assert message.uid in provider.mailbox.folders["INBOX"]
+    assert message.uid not in provider.mailbox.folders["INBOX"]
     assert message.uid not in provider.mailbox.folders.get(account.trash_folder, [])
+    assert provider.mailbox.moves == [(message.uid, account.personal_folder)]
+    assert provider.mailbox.copies == []
     assert PERSONAL_FLAG in provider.mailbox.flags[message.uid]
 
 
-def test_receipt_marks_and_does_not_trash():
+def test_receipt_moves_to_receipt_folder_and_does_not_trash():
     account, provider, message, executor = _setup("gmail")
     executor.apply(
         provider,
@@ -49,9 +51,10 @@ def test_receipt_marks_and_does_not_trash():
         Classification(action="receipt", confidence=0.93, reason="чек"),
     )
     assert message.uid in provider.mailbox.folders[account.receipt_folder]
-    assert message.uid in provider.mailbox.folders["INBOX"]
+    assert message.uid not in provider.mailbox.folders["INBOX"]
     assert RECEIPT_FLAG in provider.mailbox.flags[message.uid]
-    assert provider.mailbox.moves == []
+    assert provider.mailbox.moves == [(message.uid, account.receipt_folder)]
+    assert provider.mailbox.copies == []
 
 
 def test_spam_moves_to_spam_folder_and_not_trash():
