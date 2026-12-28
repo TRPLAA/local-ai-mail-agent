@@ -56,6 +56,7 @@ class LmStudioBootstrapThread(QThread):
 
 class MailPollThread(QThread):
     progress = Signal(str)
+    log_line = Signal(str)
     finished_with_result = Signal(object)
 
     def __init__(self, controller) -> None:
@@ -63,7 +64,7 @@ class MailPollThread(QThread):
         self.controller = controller
 
     def run(self) -> None:
-        result = self.controller.poll_mail(progress=self.progress.emit)
+        result = self.controller.poll_mail(progress=self.progress.emit, log=self.log_line.emit)
         self.finished_with_result.emit(result)
 
 
@@ -135,6 +136,7 @@ class MainWindow(QMainWindow):
         self.append_log("Запускаю фоновую проверку новых писем")
         self._mail_thread = MailPollThread(self.controller)
         self._mail_thread.progress.connect(self._on_mail_poll_progress)
+        self._mail_thread.log_line.connect(self.append_log)
         self._mail_thread.finished_with_result.connect(self._on_mail_poll_finished)
         self._mail_thread.start()
 

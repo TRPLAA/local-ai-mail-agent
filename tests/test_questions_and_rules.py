@@ -44,6 +44,7 @@ def test_uncertain_email_creates_persistent_question(tmp_path):
     assert len(pending) == 1
     assert pending[0].subject == "Купи сейчас"
     assert provider.mailbox.moves == []
+    assert any("спрашиваю вас" in event for event in report.events)
     storage.close()
 
 
@@ -174,4 +175,5 @@ def test_already_opened_inbox_mail_is_still_classified(tmp_path):
 
     assert report.processed == 1
     assert storage.is_processed(account.id, message.uid)
+    assert any("чек" in event and "Скопировано" in event for event in report.events)
     storage.close()
