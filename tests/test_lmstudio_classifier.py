@@ -58,7 +58,7 @@ def test_unknown_or_low_confidence_asks_user():
 
 
 def test_confident_builtin_actions():
-    for action in ("personal", "receipt", "spam"):
+    for action in ("personal", "receipt", "spam", "trash"):
         result = normalize_classification({"action": action, "confidence": 0.91, "reason": "ok"}, 0.7)
         assert result.action == action
         assert result.uncertain is False

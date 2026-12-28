@@ -9,7 +9,7 @@ from mail_agent.models import Account, EmailMessage
 
 @dataclass
 class FakeMailbox:
-    folders: dict[str, list[str]] = field(default_factory=lambda: {"INBOX": [], "Trash": []})
+    folders: dict[str, list[str]] = field(default_factory=lambda: {"INBOX": [], "Spam": [], "Trash": []})
     messages: dict[str, EmailMessage] = field(default_factory=dict)
     flags: dict[str, set[str]] = field(default_factory=dict)
     copies: list[tuple[str, str]] = field(default_factory=list)
@@ -101,7 +101,15 @@ class FakeImapConnection:
         return "BYE", [b"Logged out"]
 
     def select(self, folder: str):
-        if folder in {"INBOX", "Trash", "Personal", "Receipts", "[Gmail]/Trash"} or folder in self.created_folders:
+        if folder in {
+            "INBOX",
+            "Trash",
+            "Spam",
+            "Personal",
+            "Receipts",
+            "[Gmail]/Trash",
+            "[Gmail]/Spam",
+        } or folder in self.created_folders:
             self.selected = folder
             return "OK", [b"1"]
         return "NO", [b"missing"]

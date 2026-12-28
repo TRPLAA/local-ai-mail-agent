@@ -12,8 +12,10 @@ def test_gmail_and_yandex_presets():
     gmail = apply_preset(Account(id="1", email="a@gmail.com", provider="", imap_host=""), "gmail")
     yandex = apply_preset(Account(id="2", email="b@yandex.ru", provider="", imap_host=""), "yandex")
     assert gmail.imap_host == "imap.gmail.com"
+    assert gmail.spam_folder == "[Gmail]/Spam"
     assert gmail.trash_folder == "[Gmail]/Trash"
     assert yandex.imap_host == "imap.yandex.com"
+    assert yandex.spam_folder == "Spam"
     assert yandex.trash_folder == "Trash"
 
 
@@ -30,6 +32,7 @@ def test_account_roundtrip_and_password_not_in_sqlite(tmp_path):
     loaded = storage.get_account("acc-1")
     assert loaded is not None
     assert loaded.email == "user@yandex.ru"
+    assert loaded.spam_folder == "Spam"
     assert secrets.get_password("acc-1") == "app-password-secret"
 
     raw = (tmp_path / "agent.sqlite3").read_bytes()

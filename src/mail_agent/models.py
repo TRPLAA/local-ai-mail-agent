@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
-BUILTIN_ACTIONS = ("personal", "receipt", "spam")
+BUILTIN_ACTIONS = ("personal", "receipt", "spam", "trash")
+MOVE_ACTIONS = ("spam", "trash")
 ASK_USER = "ask_user"
 SKIP_ACTION = "skip"
 
@@ -22,6 +23,7 @@ class Account:
     inbox_folder: str = "INBOX"
     personal_folder: str = "Personal"
     receipt_folder: str = "Receipts"
+    spam_folder: str = "Spam"
     trash_folder: str = "Trash"
     enabled: bool = True
     use_ssl: bool = True

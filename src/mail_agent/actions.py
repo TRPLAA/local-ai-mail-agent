@@ -1,12 +1,13 @@
-"""Применение трёх встроенных действий к почтовому ящику."""
+"""Применение встроенных действий к почтовому ящику."""
 
 from __future__ import annotations
 
-from mail_agent.models import BUILTIN_ACTIONS, Account, Classification, EmailMessage
+from mail_agent.models import BUILTIN_ACTIONS, MOVE_ACTIONS, Account, Classification, EmailMessage
 from mail_agent.providers.base import MailProvider
 
 PERSONAL_FLAG = "$MailAgentPersonal"
 RECEIPT_FLAG = "$MailAgentReceipt"
+SPAM_FLAG = "$MailAgentSpam"
 
 
 class ActionError(Exception):
@@ -28,10 +29,12 @@ class ActionExecutor:
             return self.mark_personal(provider, account, message)
         if action == "receipt":
             return self.mark_receipt(provider, account, message)
-        if action == "spam":
-            if classification.confidence < 0.7 and classification.source != "rule" and classification.source != "user":
-                raise ActionError("Спам можно перемещать в корзину только при достаточной уверенности")
-            return self.move_spam_to_trash(provider, account, message)
+        if action in MOVE_ACTIONS:
+            if classification.confidence < 0.7 and classification.source not in {"rule", "user"}:
+                raise ActionError("Спам и корзину можно применять только при достаточной уверенности")
+            if action == "spam":
+                return self.move_to_spam(provider, account, message)
+            return self.move_to_trash(provider, account, message)
         raise ActionError(f"Неизвестное действие: {action}")
 
     def mark_personal(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
@@ -48,7 +51,13 @@ class ActionExecutor:
         provider.mark_seen(message.uid)
         return "receipt"
 
-    def move_spam_to_trash(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
+    def move_to_spam(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
+        provider.ensure_folder(account.spam_folder)
+        provider.add_flag(message.uid, SPAM_FLAG)
+        provider.move_to_folder(message.uid, account.spam_folder)
+        return "spam"
+
+    def move_to_trash(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
         provider.ensure_folder(account.trash_folder)
         provider.move_to_folder(message.uid, account.trash_folder)
-        return "spam"
+        return "trash"
