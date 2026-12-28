@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from pathlib import Path
 from typing import Iterable, Optional
@@ -75,6 +76,7 @@ class Storage:
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = Path(path) if path else db_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
@@ -90,9 +92,14 @@ class Storage:
             )
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     def upsert_account(self, account: Account) -> Account:
+        with self._lock:
+            return self._upsert_account(account)
+
+    def _upsert_account(self, account: Account) -> Account:
         if not account.id:
             account.id = str(uuid.uuid4())
         self._conn.execute(
@@ -136,18 +143,25 @@ class Storage:
         return account
 
     def list_accounts(self) -> list[Account]:
-        rows = self._conn.execute("SELECT * FROM accounts ORDER BY email").fetchall()
-        return [self._account_from_row(row) for row in rows]
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM accounts ORDER BY email").fetchall()
+            return [self._account_from_row(row) for row in rows]
 
     def get_account(self, account_id: str) -> Optional[Account]:
-        row = self._conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
-        return self._account_from_row(row) if row else None
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            return self._account_from_row(row) if row else None
 
     def delete_account(self, account_id: str) -> None:
-        self._conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+            self._conn.commit()
 
     def mark_processed(self, account_id: str, uid: str, message_id: str, action: str) -> None:
+        with self._lock:
+            self._mark_processed(account_id, uid, message_id, action)
+
+    def _mark_processed(self, account_id: str, uid: str, message_id: str, action: str) -> None:
         self._conn.execute(
             """
             INSERT OR REPLACE INTO processed (account_id, uid, message_id, action)
@@ -158,13 +172,18 @@ class Storage:
         self._conn.commit()
 
     def is_processed(self, account_id: str, uid: str) -> bool:
-        row = self._conn.execute(
-            "SELECT 1 FROM processed WHERE account_id = ? AND uid = ?",
-            (account_id, uid),
-        ).fetchone()
-        return row is not None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM processed WHERE account_id = ? AND uid = ?",
+                (account_id, uid),
+            ).fetchone()
+            return row is not None
 
     def add_question(self, question: PendingQuestion) -> PendingQuestion:
+        with self._lock:
+            return self._add_question(question)
+
+    def _add_question(self, question: PendingQuestion) -> PendingQuestion:
         if not question.id:
             question.id = str(uuid.uuid4())
         self._conn.execute(
@@ -192,18 +211,24 @@ class Storage:
         return question
 
     def list_pending_questions(self) -> list[PendingQuestion]:
-        rows = self._conn.execute(
-            "SELECT * FROM pending_questions WHERE status = 'pending' ORDER BY created_at"
-        ).fetchall()
-        return [self._question_from_row(row) for row in rows]
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM pending_questions WHERE status = 'pending' ORDER BY created_at"
+            ).fetchall()
+            return [self._question_from_row(row) for row in rows]
 
     def get_question(self, question_id: str) -> Optional[PendingQuestion]:
-        row = self._conn.execute(
-            "SELECT * FROM pending_questions WHERE id = ?", (question_id,)
-        ).fetchone()
-        return self._question_from_row(row) if row else None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM pending_questions WHERE id = ?", (question_id,)
+            ).fetchone()
+            return self._question_from_row(row) if row else None
 
     def answer_question(self, question_id: str, action: str, proposed_rule_id: Optional[str] = None) -> None:
+        with self._lock:
+            self._answer_question(question_id, action, proposed_rule_id)
+
+    def _answer_question(self, question_id: str, action: str, proposed_rule_id: Optional[str] = None) -> None:
         self._conn.execute(
             """
             UPDATE pending_questions
@@ -215,6 +240,10 @@ class Storage:
         self._conn.commit()
 
     def save_rule(self, rule: Rule) -> Rule:
+        with self._lock:
+            return self._save_rule(rule)
+
+    def _save_rule(self, rule: Rule) -> Rule:
         if not rule.id:
             rule.id = str(uuid.uuid4())
         self._conn.execute(
@@ -246,65 +275,72 @@ class Storage:
         return rule
 
     def list_rules(self, enabled_only: bool = False) -> list[Rule]:
-        sql = "SELECT * FROM rules"
-        if enabled_only:
-            sql += " WHERE enabled = 1"
-        sql += " ORDER BY name"
-        return [self._rule_from_row(row) for row in self._conn.execute(sql).fetchall()]
+        with self._lock:
+            sql = "SELECT * FROM rules"
+            if enabled_only:
+                sql += " WHERE enabled = 1"
+            sql += " ORDER BY name"
+            return [self._rule_from_row(row) for row in self._conn.execute(sql).fetchall()]
 
     def get_rule(self, rule_id: str) -> Optional[Rule]:
-        row = self._conn.execute("SELECT * FROM rules WHERE id = ?", (rule_id,)).fetchone()
-        return self._rule_from_row(row) if row else None
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM rules WHERE id = ?", (rule_id,)).fetchone()
+            return self._rule_from_row(row) if row else None
 
     def delete_rule(self, rule_id: str) -> None:
-        self._conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+            self._conn.commit()
 
     def load_settings(self) -> AppSettings:
-        rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
-        data = {row["key"]: json.loads(row["value"]) for row in rows}
-        settings = AppSettings()
-        for field_name in (
-            "lm_studio_url",
-            "lm_studio_model",
-            "confidence_threshold",
-            "poll_interval_seconds",
-            "autostart",
-            "auto_start_lm_studio",
-            "auto_select_lm_model",
-            "quit_on_window_close",
-            "mail_load_limit",
-            "category_personal",
-            "category_receipt",
-            "category_spam",
-            "category_trash",
-        ):
-            if field_name in data:
-                setattr(settings, field_name, data[field_name])
-        return settings
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
+            data = {row["key"]: json.loads(row["value"]) for row in rows}
+            settings = AppSettings()
+            for field_name in (
+                "lm_studio_url",
+                "lm_studio_model",
+                "confidence_threshold",
+                "poll_interval_seconds",
+                "autostart",
+                "auto_start_lm_studio",
+                "auto_select_lm_model",
+                "quit_on_window_close",
+                "mail_load_limit",
+                "parallel_workers",
+                "category_personal",
+                "category_receipt",
+                "category_spam",
+                "category_trash",
+            ):
+                if field_name in data:
+                    setattr(settings, field_name, data[field_name])
+            return settings
 
     def save_settings(self, settings: AppSettings) -> None:
-        payload = {
-            "lm_studio_url": settings.lm_studio_url,
-            "lm_studio_model": settings.lm_studio_model,
-            "confidence_threshold": settings.confidence_threshold,
-            "poll_interval_seconds": settings.poll_interval_seconds,
-            "autostart": settings.autostart,
-            "auto_start_lm_studio": settings.auto_start_lm_studio,
-            "auto_select_lm_model": settings.auto_select_lm_model,
-            "quit_on_window_close": settings.quit_on_window_close,
-            "mail_load_limit": settings.mail_load_limit,
-            "category_personal": settings.category_personal,
-            "category_receipt": settings.category_receipt,
-            "category_spam": settings.category_spam,
-            "category_trash": settings.category_trash,
-        }
-        for key, value in payload.items():
-            self._conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                (key, json.dumps(value)),
-            )
-        self._conn.commit()
+        with self._lock:
+            payload = {
+                "lm_studio_url": settings.lm_studio_url,
+                "lm_studio_model": settings.lm_studio_model,
+                "confidence_threshold": settings.confidence_threshold,
+                "poll_interval_seconds": settings.poll_interval_seconds,
+                "autostart": settings.autostart,
+                "auto_start_lm_studio": settings.auto_start_lm_studio,
+                "auto_select_lm_model": settings.auto_select_lm_model,
+                "quit_on_window_close": settings.quit_on_window_close,
+                "mail_load_limit": settings.mail_load_limit,
+                "parallel_workers": settings.parallel_workers,
+                "category_personal": settings.category_personal,
+                "category_receipt": settings.category_receipt,
+                "category_spam": settings.category_spam,
+                "category_trash": settings.category_trash,
+            }
+            for key, value in payload.items():
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    (key, json.dumps(value)),
+                )
+            self._conn.commit()
 
     @staticmethod
     def _account_from_row(row: sqlite3.Row) -> Account:

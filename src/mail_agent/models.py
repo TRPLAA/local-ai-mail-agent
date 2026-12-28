@@ -92,6 +92,7 @@ class AppSettings:
     auto_select_lm_model: bool = True
     quit_on_window_close: bool = False
     mail_load_limit: int = 250
+    parallel_workers: int = 4
     category_personal: str = "личная переписка"
     category_receipt: str = "чек, квитанция, счёт, подтверждение оплаты"
     category_spam: str = "спам или нежелательная рассылка, которую нужно переместить в папку спама"

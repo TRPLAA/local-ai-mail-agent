@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 
 from mail_agent.models import Account, EmailMessage
@@ -14,6 +15,7 @@ class FakeMailbox:
     flags: dict[str, set[str]] = field(default_factory=dict)
     copies: list[tuple[str, str]] = field(default_factory=list)
     moves: list[tuple[str, str]] = field(default_factory=list)
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 class FakeMailProvider:
@@ -21,6 +23,7 @@ class FakeMailProvider:
         self.account = account
         self.mailbox = mailbox or FakeMailbox()
         self.connected = False
+        self._lock = self.mailbox.lock
 
     def connect(self) -> None:
         self.connected = True
@@ -29,11 +32,12 @@ class FakeMailProvider:
         self.connected = False
 
     def add_message(self, message: EmailMessage) -> None:
-        self.mailbox.messages[message.uid] = message
-        self.mailbox.folders.setdefault(self.account.inbox_folder, [])
-        if message.uid not in self.mailbox.folders[self.account.inbox_folder]:
-            self.mailbox.folders[self.account.inbox_folder].append(message.uid)
-        self.mailbox.flags.setdefault(message.uid, set())
+        with self._lock:
+            self.mailbox.messages[message.uid] = message
+            self.mailbox.folders.setdefault(self.account.inbox_folder, [])
+            if message.uid not in self.mailbox.folders[self.account.inbox_folder]:
+                self.mailbox.folders[self.account.inbox_folder].append(message.uid)
+            self.mailbox.flags.setdefault(message.uid, set())
 
     def list_unseen(self) -> list[EmailMessage]:
         return self.list_recent()
@@ -42,37 +46,44 @@ class FakeMailProvider:
         return self.fetch_messages(self.list_inbox_uids())
 
     def list_inbox_uids(self) -> list[str]:
-        return list(self.mailbox.folders.get(self.account.inbox_folder, []))
+        with self._lock:
+            return list(self.mailbox.folders.get(self.account.inbox_folder, []))
 
     def fetch_message(self, uid: str) -> EmailMessage | None:
-        return self.mailbox.messages.get(uid)
+        with self._lock:
+            return self.mailbox.messages.get(uid)
 
     def fetch_messages(self, uids: list[str], progress=None) -> list[EmailMessage]:
-        messages = [self.mailbox.messages[uid] for uid in uids if uid in self.mailbox.messages]
+        with self._lock:
+            messages = [self.mailbox.messages[uid] for uid in uids if uid in self.mailbox.messages]
         if progress:
             progress(len(messages), len(uids))
         return messages
 
     def ensure_folder(self, folder: str) -> None:
-        self.mailbox.folders.setdefault(folder, [])
+        with self._lock:
+            self.mailbox.folders.setdefault(folder, [])
 
     def copy_to_folder(self, uid: str, folder: str) -> None:
-        self.ensure_folder(folder)
-        if uid not in self.mailbox.folders[folder]:
-            self.mailbox.folders[folder].append(uid)
-        self.mailbox.copies.append((uid, folder))
+        with self._lock:
+            self.mailbox.folders.setdefault(folder, [])
+            if uid not in self.mailbox.folders[folder]:
+                self.mailbox.folders[folder].append(uid)
+            self.mailbox.copies.append((uid, folder))
 
     def move_to_folder(self, uid: str, folder: str) -> None:
-        self.ensure_folder(folder)
-        inbox = self.mailbox.folders.setdefault(self.account.inbox_folder, [])
-        if uid in inbox:
-            inbox.remove(uid)
-        if uid not in self.mailbox.folders[folder]:
-            self.mailbox.folders[folder].append(uid)
-        self.mailbox.moves.append((uid, folder))
+        with self._lock:
+            self.mailbox.folders.setdefault(folder, [])
+            inbox = self.mailbox.folders.setdefault(self.account.inbox_folder, [])
+            if uid in inbox:
+                inbox.remove(uid)
+            if uid not in self.mailbox.folders[folder]:
+                self.mailbox.folders[folder].append(uid)
+            self.mailbox.moves.append((uid, folder))
 
     def add_flag(self, uid: str, flag: str) -> None:
-        self.mailbox.flags.setdefault(uid, set()).add(flag)
+        with self._lock:
+            self.mailbox.flags.setdefault(uid, set()).add(flag)
 
     def mark_seen(self, uid: str) -> None:
         self.add_flag(uid, r"\Seen")

@@ -82,6 +82,9 @@ def test_question_action_applies_to_several_selected_emails(tmp_path, monkeypatc
     window.controller.answer_questions = lambda ids, action: called.append((list(ids), action))
     window.question_action_buttons[3].click()
     app.processEvents()
+    if window._answer_thread is not None:
+        window._answer_thread.wait(3000)
+        app.processEvents()
     assert called == [(["q1", "q2"], "trash")] or called == [(["q2", "q1"], "trash")]
     window.tray.hide()
     window.hide()
@@ -213,6 +216,7 @@ def test_settings_have_explanatory_tooltips(tmp_path, monkeypatch):
         window.threshold_spin,
         window.interval_spin,
         window.mail_limit_spin,
+        window.parallel_workers_spin,
         window.autostart_check,
         window.lm_autostart_check,
         window.lm_autoselect_check,
@@ -264,6 +268,25 @@ def test_mail_load_limit_defaults_to_250_and_is_saved(tmp_path, monkeypatch):
     window._save_settings()
     app.processEvents()
     assert controller.storage.load_settings().mail_load_limit == 120
+    window.tray.hide()
+    window.hide()
+
+
+def test_parallel_workers_defaults_to_four_and_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-parallel-workers"])
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.information",
+        lambda *args, **kwargs: None,
+    )
+    controller = AppController()
+    window = MainWindow(controller)
+    assert window.parallel_workers_spin.value() == 4
+    window.parallel_workers_spin.setValue(2)
+    window._save_settings()
+    app.processEvents()
+    assert controller.storage.load_settings().parallel_workers == 2
     window.tray.hide()
     window.hide()
 
