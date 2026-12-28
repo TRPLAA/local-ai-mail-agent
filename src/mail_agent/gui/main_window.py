@@ -54,6 +54,19 @@ class LmStudioBootstrapThread(QThread):
         self.finished_with_result.emit(result)
 
 
+class MailPollThread(QThread):
+    progress = Signal(str)
+    finished_with_result = Signal(object)
+
+    def __init__(self, controller) -> None:
+        super().__init__()
+        self.controller = controller
+
+    def run(self) -> None:
+        result = self.controller.poll_mail(progress=self.progress.emit)
+        self.finished_with_result.emit(result)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, controller) -> None:
         super().__init__()
@@ -70,8 +83,10 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self.refresh_all()
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.controller.poll_mail)
+        self.timer.timeout.connect(self.start_mail_poll)
         self._lm_thread = None
+        self._mail_thread = None
+        self._startup_poll_pending = False
         self._restart_timer()
 
     def start_lm_studio_bootstrap(self) -> None:
@@ -98,6 +113,38 @@ class MainWindow(QMainWindow):
         else:
             self.set_status(getattr(result, "message", "LM Studio не удалось подготовить"))
         self.refresh_all()
+        if self._startup_poll_pending:
+            self._startup_poll_pending = False
+            self.start_mail_poll()
+
+    def start_mail_poll_after_startup(self) -> None:
+        settings = self.controller.storage.load_settings()
+        if settings.auto_start_lm_studio:
+            self._startup_poll_pending = True
+            return
+        self.start_mail_poll()
+
+    def start_mail_poll(self) -> None:
+        if self._mail_thread and self._mail_thread.isRunning():
+            self.set_status("Проверка почты уже выполняется")
+            return
+        self.poll_btn.setEnabled(False)
+        self.set_status("Проверяю новые письма...")
+        self.append_log("Запускаю фоновую проверку новых писем")
+        self._mail_thread = MailPollThread(self.controller)
+        self._mail_thread.progress.connect(self._on_mail_poll_progress)
+        self._mail_thread.finished_with_result.connect(self._on_mail_poll_finished)
+        self._mail_thread.start()
+
+    def _on_mail_poll_progress(self, text: str) -> None:
+        self.set_status(text)
+        self.append_log(text)
+
+    def _on_mail_poll_finished(self, result) -> None:
+        self.poll_btn.setEnabled(True)
+        self.set_status(getattr(result, "status", "Проверка почты завершена"))
+        self.append_log(getattr(result, "status", "Проверка почты завершена"))
+        self.refresh_all()
 
     def _build_status_tab(self) -> None:
         page = QWidget()
@@ -106,10 +153,10 @@ class MainWindow(QMainWindow):
         self.status_label.setWordWrap(True)
         self.log_view = QTextEdit()
         self.log_view.setReadOnly(True)
-        poll_btn = QPushButton("Проверить почту сейчас")
-        poll_btn.clicked.connect(self.controller.poll_mail)
+        self.poll_btn = QPushButton("Проверить почту сейчас")
+        self.poll_btn.clicked.connect(self.start_mail_poll)
         layout.addWidget(self.status_label)
-        layout.addWidget(poll_btn)
+        layout.addWidget(self.poll_btn)
         layout.addWidget(self.log_view)
         self.tabs.addTab(page, "Состояние")
 
@@ -270,7 +317,7 @@ class MainWindow(QMainWindow):
         poll_action = QAction("Проверить почту", self)
         quit_action = QAction("Выход", self)
         open_action.triggered.connect(self.show_normal)
-        poll_action.triggered.connect(self.controller.poll_mail)
+        poll_action.triggered.connect(self.start_mail_poll)
         quit_action.triggered.connect(self.quit_application)
         menu.addAction(open_action)
         menu.addAction(poll_action)
@@ -304,6 +351,8 @@ class MainWindow(QMainWindow):
         self._shutdown_done = True
         if self._lm_thread and self._lm_thread.isRunning():
             self._lm_thread.wait(8000)
+        if self._mail_thread and self._mail_thread.isRunning():
+            self._mail_thread.wait(8000)
         self.controller.unload_lm_model()
         self.tray.hide()
 

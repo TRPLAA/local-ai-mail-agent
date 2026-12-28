@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass, field
 from typing import Optional
 
 from mail_agent.autostart import AutostartManager
@@ -16,6 +17,14 @@ from mail_agent.providers.imap_client import ImapMailProvider
 from mail_agent.rule_learning import RuleLearner
 from mail_agent.secrets_store import SecretStore
 from mail_agent.storage import Storage
+
+
+@dataclass
+class PollResult:
+    status: str
+    processed: int = 0
+    asked: int = 0
+    errors: list[str] = field(default_factory=list)
 
 
 class AppController:
@@ -84,21 +93,27 @@ class AppController:
         finally:
             self._lm_busy = False
 
-    def poll_mail(self) -> None:
+    def poll_mail(self, progress=None) -> PollResult:
+        if self._shutting_down:
+            return PollResult(status="Агент завершает работу")
         if self._busy:
-            return
+            return PollResult(status="Проверка почты уже выполняется")
         self._busy = True
+        report_progress = progress or (lambda _text: None)
         try:
+            report_progress("Проверяю новые письма...")
             self.reload_engine()
             online = self.engine.classifier.client.is_available()
             accounts = [account for account in self.storage.list_accounts() if account.enabled]
             if not accounts:
-                self._status("Добавьте хотя бы один почтовый аккаунт.")
-                return
+                return PollResult(status="Добавьте хотя бы один почтовый аккаунт.")
             asked = 0
             processed = 0
             errors: list[str] = []
             for account in accounts:
+                if self._shutting_down:
+                    break
+                report_progress(f"Проверяю ящик {account.email}...")
                 provider = ImapMailProvider(account, self.secrets)
                 try:
                     report = self.engine.process_account(account, provider)
@@ -112,9 +127,7 @@ class AppController:
             status = f"{lm_text}. Обработано: {processed}. Вопросов: {asked}."
             if errors:
                 status += " Ошибки: " + "; ".join(errors)
-            self._status(status)
-            if self.window:
-                self.window.refresh_all()
+            return PollResult(status=status, processed=processed, asked=asked, errors=errors)
         finally:
             self._busy = False
 
@@ -157,6 +170,7 @@ def run_app() -> int:
     controller.attach_window(window)
     window.show()
     window.start_lm_studio_bootstrap()
+    window.start_mail_poll_after_startup()
     app.aboutToQuit.connect(window.shutdown_agent)
     return app.exec()
 
