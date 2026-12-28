@@ -1,0 +1,121 @@
+"""Фейковые IMAP и LLM для тестов без сети."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from mail_agent.models import Account, EmailMessage
+
+
+@dataclass
+class FakeMailbox:
+    folders: dict[str, list[str]] = field(default_factory=lambda: {"INBOX": [], "Trash": []})
+    messages: dict[str, EmailMessage] = field(default_factory=dict)
+    flags: dict[str, set[str]] = field(default_factory=dict)
+    copies: list[tuple[str, str]] = field(default_factory=list)
+    moves: list[tuple[str, str]] = field(default_factory=list)
+
+
+class FakeMailProvider:
+    def __init__(self, account: Account, mailbox: FakeMailbox | None = None) -> None:
+        self.account = account
+        self.mailbox = mailbox or FakeMailbox()
+        self.connected = False
+
+    def connect(self) -> None:
+        self.connected = True
+
+    def close(self) -> None:
+        self.connected = False
+
+    def add_message(self, message: EmailMessage) -> None:
+        self.mailbox.messages[message.uid] = message
+        self.mailbox.folders.setdefault(self.account.inbox_folder, [])
+        if message.uid not in self.mailbox.folders[self.account.inbox_folder]:
+            self.mailbox.folders[self.account.inbox_folder].append(message.uid)
+        self.mailbox.flags.setdefault(message.uid, set())
+
+    def list_unseen(self) -> list[EmailMessage]:
+        unseen = []
+        for uid in self.mailbox.folders.get(self.account.inbox_folder, []):
+            if r"\Seen" not in self.mailbox.flags.get(uid, set()):
+                unseen.append(self.mailbox.messages[uid])
+        return unseen
+
+    def ensure_folder(self, folder: str) -> None:
+        self.mailbox.folders.setdefault(folder, [])
+
+    def copy_to_folder(self, uid: str, folder: str) -> None:
+        self.ensure_folder(folder)
+        if uid not in self.mailbox.folders[folder]:
+            self.mailbox.folders[folder].append(uid)
+        self.mailbox.copies.append((uid, folder))
+
+    def move_to_folder(self, uid: str, folder: str) -> None:
+        self.ensure_folder(folder)
+        inbox = self.mailbox.folders.setdefault(self.account.inbox_folder, [])
+        if uid in inbox:
+            inbox.remove(uid)
+        if uid not in self.mailbox.folders[folder]:
+            self.mailbox.folders[folder].append(uid)
+        self.mailbox.moves.append((uid, folder))
+
+    def add_flag(self, uid: str, flag: str) -> None:
+        self.mailbox.flags.setdefault(uid, set()).add(flag)
+
+    def mark_seen(self, uid: str) -> None:
+        self.add_flag(uid, r"\Seen")
+
+
+class FakeImapConnection:
+    """Минимальная имитация imaplib для проверки логина и выборки."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = port
+        self.logged_in = False
+        self.selected = None
+        self.username = None
+        self.password = None
+        self.created_folders: list[str] = []
+        self.unseen_uids = [b"11"]
+        self.raw_message = (
+            b"From: Shop <shop@example.com>\r\n"
+            b"Subject: Your receipt\r\n"
+            b"Message-ID: <receipt-1@example.com>\r\n"
+            b"\r\n"
+            b"Thank you for your payment. Receipt #42.\r\n"
+        )
+
+    def login(self, username: str, password: str):
+        self.username = username
+        self.password = password
+        self.logged_in = True
+        return "OK", [b"Logged in"]
+
+    def logout(self):
+        self.logged_in = False
+        return "BYE", [b"Logged out"]
+
+    def select(self, folder: str):
+        if folder in {"INBOX", "Trash", "Personal", "Receipts", "[Gmail]/Trash"} or folder in self.created_folders:
+            self.selected = folder
+            return "OK", [b"1"]
+        return "NO", [b"missing"]
+
+    def create(self, folder: str):
+        self.created_folders.append(folder)
+        return "OK", [b"created"]
+
+    def uid(self, command: str, *args):
+        command = command.upper()
+        if command == "SEARCH":
+            return "OK", [b" ".join(self.unseen_uids)]
+        if command == "FETCH":
+            return "OK", [(b"11 (RFC822 {1})", self.raw_message)]
+        if command in {"COPY", "MOVE", "STORE"}:
+            return "OK", [b"done"]
+        return "NO", [b"unsupported"]
+
+    def expunge(self):
+        return "OK", [b"expunged"]
