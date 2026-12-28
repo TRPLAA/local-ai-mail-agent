@@ -1,6 +1,7 @@
 import json
 import sqlite3
 
+from mail_agent.gui.app import AppController
 from mail_agent.models import AppSettings, Rule
 from mail_agent.rule_summary import RuleSummarizer, apply_rule_summary
 from mail_agent.storage import Storage
@@ -54,6 +55,58 @@ def test_rule_summarizer_proposes_category_change_and_new_rule():
     assert proposal.new_rule.enabled is False
     updated = apply_rule_summary(settings, proposal)
     assert updated.category_personal == "письма от знакомых людей"
+
+
+def test_rule_summarizer_analyzes_inactive_rules_too():
+    fake = FakeLm(
+        payload={
+            "summary": "Неактивное правило про рекламу стоит учесть в категории спама.",
+            "category_personal": "",
+            "category_receipt": "",
+            "category_spam": "реклама и неактивные рассылки",
+            "category_trash": "",
+            "new_rule": None,
+        }
+    )
+    proposal = RuleSummarizer(fake).summarize(
+        AppSettings(),
+        [
+            Rule(id="on", name="Чеки", action="receipt", enabled=True, match_from="shop.example"),
+            Rule(id="off", name="Реклама", action="spam", enabled=False, match_from="ads.example"),
+        ],
+    )
+
+    assert "неактивно" in fake.last_user_prompt
+    assert "ads.example" in fake.last_user_prompt
+    assert "Реклама" in fake.last_user_prompt
+    assert proposal.category_spam == "реклама и неактивные рассылки"
+
+
+def test_controller_summarizes_inactive_rules_before_deleting_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "agent-data"))
+    controller = AppController()
+    controller.storage.save_rule(Rule(id="on", name="Чеки", action="receipt", enabled=True, match_from="shop.example"))
+    controller.storage.save_rule(Rule(id="off", name="Реклама", action="spam", enabled=False, match_from="ads.example"))
+    fake = FakeLm(
+        payload={
+            "summary": "Учтены включённые и неактивные правила.",
+            "category_personal": "",
+            "category_receipt": "",
+            "category_spam": "",
+            "category_trash": "",
+            "new_rule": None,
+        }
+    )
+    controller.rule_summarizer = RuleSummarizer(fake)
+
+    proposal = controller.summarize_rules()
+
+    assert "ads.example" in fake.last_user_prompt
+    assert "[неактивно]" in fake.last_user_prompt
+    assert proposal.deleted_inactive == 1
+    assert controller.storage.get_rule("off") is None
+    assert controller.storage.get_rule("on") is not None
+    controller.storage.close()
 
 
 def test_rule_summarizer_reports_offline_model():
