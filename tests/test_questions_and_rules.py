@@ -85,6 +85,7 @@ def test_answering_question_applies_action_and_proposes_disabled_rule(tmp_path):
     assert storage.list_pending_questions() == []
     assert storage.is_processed(account.id, message.uid)
     assert message.uid in provider.mailbox.folders[account.receipt_folder]
+    assert message.uid not in provider.mailbox.folders["INBOX"]
     assert rule is not None
     assert rule.enabled is False
     assert rule.action == "receipt"
@@ -116,6 +117,7 @@ def test_enabled_rule_is_applied_before_model(tmp_path):
     assert report.processed == 1
     assert fake_lm.calls == 0
     assert message.uid in provider.mailbox.folders[account.receipt_folder]
+    assert message.uid not in provider.mailbox.folders["INBOX"]
     storage.close()
 
 

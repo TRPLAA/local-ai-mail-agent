@@ -39,16 +39,16 @@ class ActionExecutor:
 
     def mark_personal(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
         provider.ensure_folder(account.personal_folder)
-        provider.copy_to_folder(message.uid, account.personal_folder)
         provider.add_flag(message.uid, PERSONAL_FLAG)
         provider.mark_seen(message.uid)
+        provider.move_to_folder(message.uid, account.personal_folder)
         return "personal"
 
     def mark_receipt(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
         provider.ensure_folder(account.receipt_folder)
-        provider.copy_to_folder(message.uid, account.receipt_folder)
         provider.add_flag(message.uid, RECEIPT_FLAG)
         provider.mark_seen(message.uid)
+        provider.move_to_folder(message.uid, account.receipt_folder)
         return "receipt"
 
     def move_to_spam(self, provider: MailProvider, account: Account, message: EmailMessage) -> str:
