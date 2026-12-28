@@ -258,6 +258,8 @@ class Storage:
             "confidence_threshold",
             "poll_interval_seconds",
             "autostart",
+            "auto_start_lm_studio",
+            "auto_select_lm_model",
         ):
             if field_name in data:
                 setattr(settings, field_name, data[field_name])
@@ -270,6 +272,8 @@ class Storage:
             "confidence_threshold": settings.confidence_threshold,
             "poll_interval_seconds": settings.poll_interval_seconds,
             "autostart": settings.autostart,
+            "auto_start_lm_studio": settings.auto_start_lm_studio,
+            "auto_select_lm_model": settings.auto_select_lm_model,
         }
         for key, value in payload.items():
             self._conn.execute(

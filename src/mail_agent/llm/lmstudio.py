@@ -30,13 +30,13 @@ class LmStudioClient:
         self._transport = transport
 
     def _client(self) -> httpx.Client:
-        return httpx.Client(timeout=self.timeout, transport=self._transport)
+        return httpx.Client(timeout=self.timeout, transport=self._transport, trust_env=False)
 
     def is_available(self) -> bool:
         try:
             with self._client() as client:
                 response = client.get(f"{self.base_url}/models")
-                return response.status_code < 500
+                return response.status_code < 400
         except httpx.HTTPError:
             return False
 
