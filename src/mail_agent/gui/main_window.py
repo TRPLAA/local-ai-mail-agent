@@ -41,6 +41,14 @@ QUESTION_ACTIONS = (
     ("В корзину", "trash", "#d64545"),
     ("Оставить", "skip", "#6b7280"),
 )
+RULE_ACTIONS = (
+    ("Личное", "personal"),
+    ("Чек", "receipt"),
+    ("Спам", "spam"),
+    ("В корзину", "trash"),
+    ("Оставить", "skip"),
+)
+ACTION_TITLES = {action: title for title, action in RULE_ACTIONS}
 
 
 class LmStudioBootstrapThread(QThread):
@@ -264,32 +272,54 @@ class MainWindow(QMainWindow):
 
     def _build_rules_tab(self) -> None:
         page = QWidget()
-        layout = QHBoxLayout(page)
+        layout = QVBoxLayout(page)
+        category_box = QWidget()
+        category_form = QFormLayout(category_box)
+        self.category_personal_edit = QLineEdit()
+        self.category_receipt_edit = QLineEdit()
+        self.category_spam_edit = QLineEdit()
+        self.category_trash_edit = QLineEdit()
+        category_form.addRow(QLabel("Правила категорий для модели. Их можно изменить и сохранить."))
+        category_form.addRow("Личное", self.category_personal_edit)
+        category_form.addRow("Чек", self.category_receipt_edit)
+        category_form.addRow("Спам", self.category_spam_edit)
+        category_form.addRow("В корзину", self.category_trash_edit)
+        save_categories_btn = QPushButton("Сохранить правила категорий")
+        save_categories_btn.clicked.connect(self._save_category_rules)
+        category_form.addRow(save_categories_btn)
+        layout.addWidget(category_box)
+
+        rules_row = QHBoxLayout()
         self.rules_list = QListWidget()
         self.rules_list.currentItemChanged.connect(self._show_rule)
         editor = QWidget()
         form = QFormLayout(editor)
         self.rule_name_edit = QLineEdit()
         self.rule_action_combo = QComboBox()
-        self.rule_action_combo.addItems(["personal", "receipt", "spam", "trash", "skip"])
+        for title, action in RULE_ACTIONS:
+            self.rule_action_combo.addItem(title, action)
         self.rule_from_edit = QLineEdit()
         self.rule_subject_edit = QLineEdit()
         self.rule_body_edit = QLineEdit()
         self.rule_enabled = QCheckBox("Правило включено")
         form.addRow("Название", self.rule_name_edit)
-        form.addRow("Действие", self.rule_action_combo)
+        form.addRow("Категория", self.rule_action_combo)
         form.addRow("Отправитель содержит", self.rule_from_edit)
         form.addRow("Тема содержит", self.rule_subject_edit)
         form.addRow("Текст содержит", self.rule_body_edit)
         form.addRow(self.rule_enabled)
+        new_btn = QPushButton("Новое правило")
+        new_btn.clicked.connect(self._new_rule)
         save_btn = QPushButton("Сохранить правило")
         save_btn.clicked.connect(self._save_rule)
         del_btn = QPushButton("Удалить правило")
         del_btn.clicked.connect(self._delete_rule)
+        form.addRow(new_btn)
         form.addRow(save_btn)
         form.addRow(del_btn)
-        layout.addWidget(self.rules_list, 1)
-        layout.addWidget(editor, 1)
+        rules_row.addWidget(self.rules_list, 1)
+        rules_row.addWidget(editor, 1)
+        layout.addLayout(rules_row)
         self.tabs.addTab(page, "Правила")
 
     def _build_settings_tab(self) -> None:
@@ -425,12 +455,22 @@ class MainWindow(QMainWindow):
             self.questions_list.addItem(item)
 
     def _refresh_rules(self) -> None:
+        selected_id = ""
+        current = self.rules_list.currentItem()
+        if current:
+            selected_id = current.data(Qt.UserRole) or ""
         self.rules_list.clear()
-        for rule in self.controller.storage.list_rules():
+        restore_row = -1
+        for index, rule in enumerate(self.controller.storage.list_rules()):
             state = "вкл" if rule.enabled else "выкл"
-            item = QListWidgetItem(f"[{state}] {rule.name} → {rule.action}")
+            title = ACTION_TITLES.get(rule.action, rule.action)
+            item = QListWidgetItem(f"[{state}] {rule.name} → {title}")
             item.setData(Qt.UserRole, rule.id)
             self.rules_list.addItem(item)
+            if rule.id == selected_id:
+                restore_row = index
+        if restore_row >= 0:
+            self.rules_list.setCurrentRow(restore_row)
 
     def _load_settings(self) -> None:
         settings = self.controller.storage.load_settings()
@@ -439,6 +479,10 @@ class MainWindow(QMainWindow):
         self.threshold_spin.setValue(settings.confidence_threshold)
         self.interval_spin.setValue(settings.poll_interval_seconds)
         self.mail_limit_spin.setValue(settings.mail_load_limit)
+        self.category_personal_edit.setText(settings.category_personal)
+        self.category_receipt_edit.setText(settings.category_receipt)
+        self.category_spam_edit.setText(settings.category_spam)
+        self.category_trash_edit.setText(settings.category_trash)
         self.autostart_check.setChecked(self.controller.autostart.is_enabled())
         self.lm_autostart_check.setChecked(settings.auto_start_lm_studio)
         self.lm_autoselect_check.setChecked(settings.auto_select_lm_model)
@@ -520,11 +564,22 @@ class MainWindow(QMainWindow):
         if not rule:
             return
         self.rule_name_edit.setText(rule.name)
-        self.rule_action_combo.setCurrentText(rule.action)
+        index = self.rule_action_combo.findData(rule.action)
+        self.rule_action_combo.setCurrentIndex(index if index >= 0 else 0)
         self.rule_from_edit.setText(rule.match_from)
         self.rule_subject_edit.setText(rule.match_subject)
         self.rule_body_edit.setText(rule.match_body)
         self.rule_enabled.setChecked(rule.enabled)
+
+    def _new_rule(self) -> None:
+        self.rules_list.clearSelection()
+        self.rules_list.setCurrentItem(None)
+        self.rule_name_edit.clear()
+        self.rule_action_combo.setCurrentIndex(0)
+        self.rule_from_edit.clear()
+        self.rule_subject_edit.clear()
+        self.rule_body_edit.clear()
+        self.rule_enabled.setChecked(True)
 
     def _save_rule(self) -> None:
         item = self.rules_list.currentItem()
@@ -532,7 +587,7 @@ class MainWindow(QMainWindow):
         rule = Rule(
             id=rule_id,
             name=self.rule_name_edit.text().strip() or "Новое правило",
-            action=self.rule_action_combo.currentText(),
+            action=self.rule_action_combo.currentData() or "personal",
             enabled=self.rule_enabled.isChecked(),
             match_from=self.rule_from_edit.text().strip(),
             match_subject=self.rule_subject_edit.text().strip(),
@@ -541,8 +596,22 @@ class MainWindow(QMainWindow):
         if not any([rule.match_from, rule.match_subject, rule.match_body]):
             QMessageBox.warning(self, "Правило", "Укажите хотя бы одно условие.")
             return
-        self.controller.storage.save_rule(rule)
+        saved = self.controller.storage.save_rule(rule)
         self._refresh_rules()
+        for row in range(self.rules_list.count()):
+            if self.rules_list.item(row).data(Qt.UserRole) == saved.id:
+                self.rules_list.setCurrentRow(row)
+                break
+        QMessageBox.information(self, "Правила", "Правило сохранено.")
+
+    def _save_category_rules(self) -> None:
+        settings = self.controller.storage.load_settings()
+        settings.category_personal = self.category_personal_edit.text().strip() or AppSettings().category_personal
+        settings.category_receipt = self.category_receipt_edit.text().strip() or AppSettings().category_receipt
+        settings.category_spam = self.category_spam_edit.text().strip() or AppSettings().category_spam
+        settings.category_trash = self.category_trash_edit.text().strip() or AppSettings().category_trash
+        self.controller.save_settings(settings)
+        QMessageBox.information(self, "Правила", "Правила категорий сохранены.")
 
     def _delete_rule(self) -> None:
         item = self.rules_list.currentItem()
@@ -552,6 +621,7 @@ class MainWindow(QMainWindow):
         self._refresh_rules()
 
     def _save_settings(self) -> None:
+        current = self.controller.storage.load_settings()
         settings = AppSettings(
             lm_studio_url=self.lm_url_edit.text().strip() or "http://127.0.0.1:1234/v1",
             lm_studio_model=self.lm_model_edit.text().strip() or "local-model",
@@ -562,6 +632,10 @@ class MainWindow(QMainWindow):
             auto_start_lm_studio=self.lm_autostart_check.isChecked(),
             auto_select_lm_model=self.lm_autoselect_check.isChecked(),
             quit_on_window_close=self.quit_on_close_check.isChecked(),
+            category_personal=current.category_personal,
+            category_receipt=current.category_receipt,
+            category_spam=current.category_spam,
+            category_trash=current.category_trash,
         )
         self.controller.save_settings(settings)
         self._restart_timer()

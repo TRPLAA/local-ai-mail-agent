@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QAbstractItemView, QApplication, QVBoxLayout
 
 from mail_agent.gui.app import AppController, smoke_start
 from mail_agent.gui.main_window import MainWindow
-from mail_agent.models import AppSettings, PendingQuestion
+from mail_agent.models import AppSettings, PendingQuestion, Rule
 
 
 def test_gui_smoke_starts_offscreen(tmp_path, monkeypatch):
@@ -217,5 +217,50 @@ def test_mail_load_limit_defaults_to_250_and_is_saved(tmp_path, monkeypatch):
     window._save_settings()
     app.processEvents()
     assert controller.storage.load_settings().mail_load_limit == 120
+    window.tray.hide()
+    window.hide()
+
+
+def test_rules_tab_can_edit_category_rules_and_sorting_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-rules-edit"])
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.information",
+        lambda *args, **kwargs: None,
+    )
+    controller = AppController()
+    controller.storage.save_rule(
+        Rule(id="r-edit", name="Чеки магазина", action="receipt", enabled=False, match_from="shop.example")
+    )
+    window = MainWindow(controller)
+    window.refresh_all()
+    assert window.category_personal_edit.text() == AppSettings().category_personal
+    window.category_receipt_edit.setText("только кассовые чеки")
+    window._save_category_rules()
+    app.processEvents()
+    assert controller.storage.load_settings().category_receipt == "только кассовые чеки"
+    assert "только кассовые чеки" in controller.engine.classifier.system_prompt
+
+    window.rules_list.setCurrentRow(0)
+    window.rule_name_edit.setText("Чеки магазина обновлено")
+    window.rule_action_combo.setCurrentIndex(window.rule_action_combo.findData("personal"))
+    window.rule_enabled.setChecked(True)
+    window._save_rule()
+    app.processEvents()
+    saved = controller.storage.get_rule("r-edit")
+    assert saved is not None
+    assert saved.name == "Чеки магазина обновлено"
+    assert saved.action == "personal"
+    assert saved.enabled is True
+
+    window._new_rule()
+    window.rule_name_edit.setText("Спам рассылки")
+    window.rule_action_combo.setCurrentIndex(window.rule_action_combo.findData("spam"))
+    window.rule_from_edit.setText("news@example.com")
+    window._save_rule()
+    app.processEvents()
+    names = [rule.name for rule in controller.storage.list_rules()]
+    assert "Спам рассылки" in names
     window.tray.hide()
     window.hide()

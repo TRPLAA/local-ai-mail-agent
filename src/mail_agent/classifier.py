@@ -4,22 +4,30 @@ from __future__ import annotations
 
 from typing import Optional, Protocol
 
-from mail_agent.models import BUILTIN_ACTIONS, ASK_USER, Classification, EmailMessage
+from mail_agent.models import BUILTIN_ACTIONS, ASK_USER, AppSettings, Classification, EmailMessage
 from mail_agent.llm.lmstudio import LmStudioError, LmStudioOffline
 
-SYSTEM_PROMPT = """
+DEFAULT_CATEGORY_RULES = AppSettings()
+
+
+def build_system_prompt(settings: AppSettings | None = None) -> str:
+    rules = settings or DEFAULT_CATEGORY_RULES
+    return f"""
 Ты локальный сортировщик почты. Нельзя отправлять данные в облако.
 Для письма выбери одно действие:
-- personal: личная переписка
-- receipt: чек, квитанция, счёт, подтверждение оплаты
-- spam: спам или нежелательная рассылка, которую нужно переместить в папку спама
-- trash: мусор, который нужно переместить в корзину
+- personal: {rules.category_personal}
+- receipt: {rules.category_receipt}
+- spam: {rules.category_spam}
+- trash: {rules.category_trash}
 - uncertain: нельзя уверенно решить
 
 Верни только JSON:
-{"action":"personal|receipt|spam|trash|uncertain","confidence":0.0-1.0,"reason":"кратко"}
+{{"action":"personal|receipt|spam|trash|uncertain","confidence":0.0-1.0,"reason":"кратко"}}
 Если сомневаешься, всегда ставь action=uncertain.
 """.strip()
+
+
+SYSTEM_PROMPT = build_system_prompt()
 
 
 class SupportsChatJson(Protocol):
@@ -28,9 +36,15 @@ class SupportsChatJson(Protocol):
 
 
 class Classifier:
-    def __init__(self, client: SupportsChatJson, confidence_threshold: float = 0.7) -> None:
+    def __init__(
+        self,
+        client: SupportsChatJson,
+        confidence_threshold: float = 0.7,
+        system_prompt: str | None = None,
+    ) -> None:
         self.client = client
         self.confidence_threshold = confidence_threshold
+        self.system_prompt = system_prompt or SYSTEM_PROMPT
 
     def classify(self, message: EmailMessage) -> Classification:
         if not self.client.is_available():
@@ -48,7 +62,7 @@ class Classifier:
             f"Body: {' '.join(message.body.split())[:800]}"
         )
         try:
-            payload = self.client.chat_json(SYSTEM_PROMPT, prompt)
+            payload = self.client.chat_json(self.system_prompt, prompt)
         except LmStudioOffline as exc:
             return Classification(
                 action=ASK_USER,
