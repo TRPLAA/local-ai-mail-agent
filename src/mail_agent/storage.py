@@ -273,6 +273,7 @@ class Storage:
             "auto_start_lm_studio",
             "auto_select_lm_model",
             "quit_on_window_close",
+            "mail_load_limit",
         ):
             if field_name in data:
                 setattr(settings, field_name, data[field_name])
@@ -288,6 +289,7 @@ class Storage:
             "auto_start_lm_studio": settings.auto_start_lm_studio,
             "auto_select_lm_model": settings.auto_select_lm_model,
             "quit_on_window_close": settings.quit_on_window_close,
+            "mail_load_limit": settings.mail_load_limit,
         }
         for key, value in payload.items():
             self._conn.execute(
