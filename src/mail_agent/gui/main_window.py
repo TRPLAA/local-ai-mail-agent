@@ -301,6 +301,7 @@ class MainWindow(QMainWindow):
         self.autostart_check = QCheckBox("Запускать вместе с Windows")
         self.lm_autostart_check = QCheckBox("Запускать LM Studio при старте агента")
         self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
+        self.quit_on_close_check = QCheckBox("При закрытии окна полностью закрывать клиент")
         save_btn = QPushButton("Сохранить настройки")
         save_btn.clicked.connect(self._save_settings)
         start_lm_btn = QPushButton("Запустить LM Studio и загрузить модель")
@@ -312,6 +313,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.autostart_check)
         form.addRow(self.lm_autostart_check)
         form.addRow(self.lm_autoselect_check)
+        form.addRow(self.quit_on_close_check)
         form.addRow(save_btn)
         form.addRow(start_lm_btn)
         hint = QLabel(
@@ -353,9 +355,16 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def closeEvent(self, event) -> None:
+        if self._quit_on_window_close():
+            event.accept()
+            self.quit_application()
+            return
         event.ignore()
         self.hide()
         self.tray.showMessage("Local AI Mail Agent", "Приложение продолжает работать в трее.")
+
+    def _quit_on_window_close(self) -> bool:
+        return bool(self.controller.storage.load_settings().quit_on_window_close)
 
     def quit_application(self) -> None:
         self.shutdown_agent()
@@ -423,6 +432,7 @@ class MainWindow(QMainWindow):
         self.autostart_check.setChecked(self.controller.autostart.is_enabled())
         self.lm_autostart_check.setChecked(settings.auto_start_lm_studio)
         self.lm_autoselect_check.setChecked(settings.auto_select_lm_model)
+        self.quit_on_close_check.setChecked(settings.quit_on_window_close)
 
     def _restart_timer(self) -> None:
         settings = self.controller.storage.load_settings()
@@ -527,6 +537,7 @@ class MainWindow(QMainWindow):
             autostart=self.autostart_check.isChecked(),
             auto_start_lm_studio=self.lm_autostart_check.isChecked(),
             auto_select_lm_model=self.lm_autoselect_check.isChecked(),
+            quit_on_window_close=self.quit_on_close_check.isChecked(),
         )
         self.controller.save_settings(settings)
         self._restart_timer()

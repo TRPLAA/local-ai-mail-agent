@@ -88,4 +88,5 @@ class AppSettings:
     autostart: bool = False
     auto_start_lm_studio: bool = True
     auto_select_lm_model: bool = True
+    quit_on_window_close: bool = False
     extra: dict = field(default_factory=dict)

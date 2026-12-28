@@ -94,12 +94,14 @@ def test_settings_roundtrip_keeps_lm_studio_autostart_flags(tmp_path):
         lm_studio_model="qwen/qwen3.5-9b",
         auto_start_lm_studio=False,
         auto_select_lm_model=False,
+        quit_on_window_close=True,
     )
     storage.save_settings(settings)
     loaded = storage.load_settings()
     assert loaded.lm_studio_model == "qwen/qwen3.5-9b"
     assert loaded.auto_start_lm_studio is False
     assert loaded.auto_select_lm_model is False
+    assert loaded.quit_on_window_close is True
 
 
 class FakeRunner:
