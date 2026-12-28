@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from mail_agent.gui.app import AppController, smoke_start
 from mail_agent.gui.main_window import MainWindow
+from mail_agent.models import AppSettings
 
 
 def test_gui_smoke_starts_offscreen(tmp_path, monkeypatch):
@@ -79,5 +80,59 @@ def test_poll_button_starts_background_check(tmp_path, monkeypatch):
     app.processEvents()
     assert window.poll_btn.isEnabled()
     assert window.poll_status_label.text() == "Нет аккаунта"
+    window.tray.hide()
+    window.hide()
+
+
+def test_close_hides_to_tray_by_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-close-tray"])
+    controller = AppController()
+    window = MainWindow(controller)
+    window.show()
+    app.processEvents()
+    assert window.quit_on_close_check.isChecked() is False
+    window.close()
+    app.processEvents()
+    assert window.isVisible() is False
+    assert window.isHidden()
+    window.tray.hide()
+    window.hide()
+
+
+def test_close_quits_client_when_setting_enabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-close-quit"])
+    controller = AppController()
+    controller.storage.save_settings(AppSettings(quit_on_window_close=True))
+    window = MainWindow(controller)
+    window.show()
+    app.processEvents()
+    assert window.quit_on_close_check.isChecked() is True
+    quit_calls = []
+    window.quit_application = lambda: quit_calls.append(True)
+    window.close()
+    app.processEvents()
+    assert quit_calls == [True]
+    window.tray.hide()
+    window.hide()
+
+
+def test_quit_on_close_checkbox_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-close-setting"])
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.information",
+        lambda *args, **kwargs: None,
+    )
+    controller = AppController()
+    window = MainWindow(controller)
+    window.quit_on_close_check.setChecked(True)
+    window._save_settings()
+    app.processEvents()
+    assert controller.storage.load_settings().quit_on_window_close is True
     window.tray.hide()
     window.hide()

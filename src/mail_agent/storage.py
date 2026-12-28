@@ -260,6 +260,7 @@ class Storage:
             "autostart",
             "auto_start_lm_studio",
             "auto_select_lm_model",
+            "quit_on_window_close",
         ):
             if field_name in data:
                 setattr(settings, field_name, data[field_name])
@@ -274,6 +275,7 @@ class Storage:
             "autostart": settings.autostart,
             "auto_start_lm_studio": settings.auto_start_lm_studio,
             "auto_select_lm_model": settings.auto_select_lm_model,
+            "quit_on_window_close": settings.quit_on_window_close,
         }
         for key, value in payload.items():
             self._conn.execute(
