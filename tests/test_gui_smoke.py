@@ -202,6 +202,53 @@ def test_quit_on_close_checkbox_is_saved(tmp_path, monkeypatch):
     window.hide()
 
 
+def test_settings_have_explanatory_tooltips(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-tooltips"])
+    window = MainWindow(AppController())
+    widgets = [
+        window.lm_url_edit,
+        window.lm_model_edit,
+        window.threshold_spin,
+        window.interval_spin,
+        window.mail_limit_spin,
+        window.autostart_check,
+        window.lm_autostart_check,
+        window.lm_autoselect_check,
+        window.quit_on_close_check,
+        window.provider_combo,
+        window.email_edit,
+        window.password_edit,
+        window.host_edit,
+        window.personal_folder_edit,
+        window.receipt_folder_edit,
+        window.spam_folder_edit,
+        window.trash_folder_edit,
+        window.category_personal_edit,
+        window.category_receipt_edit,
+        window.category_spam_edit,
+        window.category_trash_edit,
+        window.rule_name_edit,
+        window.rule_action_combo,
+        window.rule_from_edit,
+        window.rule_subject_edit,
+        window.rule_body_edit,
+        window.rule_enabled,
+    ]
+    for widget in widgets:
+        tip = widget.toolTip()
+        assert len(tip) > 20
+    assert "порог" in window.threshold_spin.toolTip().lower() or "уверен" in window.threshold_spin.toolTip().lower()
+    assert "250" not in window.mail_limit_spin.toolTip() or "писем" in window.mail_limit_spin.toolTip().lower()
+    assert "трей" in window.quit_on_close_check.toolTip().lower()
+    for button in window.question_action_buttons:
+        assert button.toolTip()
+    app.processEvents()
+    window.tray.hide()
+    window.hide()
+
+
 def test_mail_load_limit_defaults_to_250_and_is_saved(tmp_path, monkeypatch):
     monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

@@ -49,6 +49,20 @@ RULE_ACTIONS = (
     ("Оставить", "skip"),
 )
 ACTION_TITLES = {action: title for title, action in RULE_ACTIONS}
+QUESTION_TOOLTIPS = {
+    "personal": "Перемещает выбранные письма в папку личных и убирает их из входящих.",
+    "receipt": "Перемещает выбранные письма в папку чеков и убирает их из входящих.",
+    "spam": "Перемещает выбранные письма в папку спама. Это не корзина.",
+    "trash": "Перемещает выбранные письма в корзину. Это не папка спама.",
+    "skip": "Оставляет выбранные письма во входящих и закрывает вопрос без перемещения.",
+}
+
+
+def _add_tipped_row(form: QFormLayout, title: str, widget, text: str) -> None:
+    label = QLabel(title)
+    label.setToolTip(text)
+    widget.setToolTip(text)
+    form.addRow(label, widget)
 
 
 class LmStudioBootstrapThread(QThread):
@@ -203,17 +217,61 @@ class MainWindow(QMainWindow):
         self.spam_folder_edit = QLineEdit("Spam")
         self.trash_folder_edit = QLineEdit("Trash")
         self.provider_combo.currentIndexChanged.connect(self._fill_preset_fields)
-        form.addRow("Провайдер", self.provider_combo)
-        form.addRow("Email", self.email_edit)
-        form.addRow("Пароль приложения", self.password_edit)
-        form.addRow("IMAP сервер", self.host_edit)
-        form.addRow("Папка личных", self.personal_folder_edit)
-        form.addRow("Папка чеков", self.receipt_folder_edit)
-        form.addRow("Папка спама", self.spam_folder_edit)
-        form.addRow("Корзина", self.trash_folder_edit)
+        _add_tipped_row(
+            form,
+            "Провайдер",
+            self.provider_combo,
+            "Тип почты. Подставляет сервер IMAP и стандартные папки. "
+            "Для Gmail и Яндекса меняет, куда агент перемещает личные письма, чеки, спам и корзину.",
+        )
+        _add_tipped_row(
+            form,
+            "Email",
+            self.email_edit,
+            "Адрес ящика, который агент будет проверять. Используется как логин IMAP, если не задано другое имя.",
+        )
+        _add_tipped_row(
+            form,
+            "Пароль приложения",
+            self.password_edit,
+            "Пароль приложения почты, не обычный пароль аккаунта. "
+            "Хранится в Windows Credential Manager и нужен, чтобы читать и перемещать письма.",
+        )
+        _add_tipped_row(
+            form,
+            "IMAP сервер",
+            self.host_edit,
+            "Адрес сервера, с которого агент забирает письма. Для своего провайдера укажите его IMAP-сервер.",
+        )
+        _add_tipped_row(
+            form,
+            "Папка личных",
+            self.personal_folder_edit,
+            "Куда перемещаются письма категории «Личное». Письмо уходит из входящих и остаётся в этой папке.",
+        )
+        _add_tipped_row(
+            form,
+            "Папка чеков",
+            self.receipt_folder_edit,
+            "Куда перемещаются чеки и квитанции. Письмо уходит из входящих и остаётся в этой папке.",
+        )
+        _add_tipped_row(
+            form,
+            "Папка спама",
+            self.spam_folder_edit,
+            "Куда перемещается спам. Это не корзина: письмо помечается как спам и уходит из входящих.",
+        )
+        _add_tipped_row(
+            form,
+            "Корзина",
+            self.trash_folder_edit,
+            "Куда перемещается мусор. Письмо уходит из входящих в корзину и не считается спамом.",
+        )
         add_btn = QPushButton("Сохранить аккаунт")
+        add_btn.setToolTip("Сохраняет ящик и пароль. После этого агент начнёт проверять этот адрес.")
         add_btn.clicked.connect(self._save_account)
         del_btn = QPushButton("Удалить выбранный")
+        del_btn.setToolTip("Удаляет выбранный ящик из агента и забывает его пароль. Письма в почте не удаляются.")
         del_btn.clicked.connect(self._delete_account)
         form.addRow(add_btn)
         form.addRow(del_btn)
@@ -261,6 +319,7 @@ class MainWindow(QMainWindow):
                 }}
                 """
             )
+            btn.setToolTip(QUESTION_TOOLTIPS[action])
             btn.clicked.connect(lambda _=False, value=action: self._answer_question(value))
             buttons.addWidget(btn)
             self.question_action_buttons.append(btn)
@@ -280,11 +339,35 @@ class MainWindow(QMainWindow):
         self.category_spam_edit = QLineEdit()
         self.category_trash_edit = QLineEdit()
         category_form.addRow(QLabel("Правила категорий для модели. Их можно изменить и сохранить."))
-        category_form.addRow("Личное", self.category_personal_edit)
-        category_form.addRow("Чек", self.category_receipt_edit)
-        category_form.addRow("Спам", self.category_spam_edit)
-        category_form.addRow("В корзину", self.category_trash_edit)
+        _add_tipped_row(
+            category_form,
+            "Личное",
+            self.category_personal_edit,
+            "Как модель понимает личную переписку. Текст попадает в запрос к модели. "
+            "После сохранения влияет на новые письма, для которых нет готового правила.",
+        )
+        _add_tipped_row(
+            category_form,
+            "Чек",
+            self.category_receipt_edit,
+            "Как модель понимает чеки, счета и оплаты. После сохранения меняет классификацию новых писем без правила.",
+        )
+        _add_tipped_row(
+            category_form,
+            "Спам",
+            self.category_spam_edit,
+            "Как модель отличает спам. Такие письма перемещаются в папку спама, а не в корзину.",
+        )
+        _add_tipped_row(
+            category_form,
+            "В корзину",
+            self.category_trash_edit,
+            "Как модель отличает мусор. Такие письма перемещаются в корзину, а не в папку спама.",
+        )
         save_categories_btn = QPushButton("Сохранить правила категорий")
+        save_categories_btn.setToolTip(
+            "Записывает описания категорий. Следующая проверка почты уже использует новый текст для модели."
+        )
         save_categories_btn.clicked.connect(self._save_category_rules)
         category_form.addRow(save_categories_btn)
         layout.addWidget(category_box)
@@ -302,17 +385,49 @@ class MainWindow(QMainWindow):
         self.rule_subject_edit = QLineEdit()
         self.rule_body_edit = QLineEdit()
         self.rule_enabled = QCheckBox("Правило включено")
-        form.addRow("Название", self.rule_name_edit)
-        form.addRow("Категория", self.rule_action_combo)
-        form.addRow("Отправитель содержит", self.rule_from_edit)
-        form.addRow("Тема содержит", self.rule_subject_edit)
-        form.addRow("Текст содержит", self.rule_body_edit)
+        _add_tipped_row(
+            form,
+            "Название",
+            self.rule_name_edit,
+            "Имя правила в списке и в журнале. На саму сортировку не влияет, только на то, как правило отображается.",
+        )
+        _add_tipped_row(
+            form,
+            "Категория",
+            self.rule_action_combo,
+            "Что сделать с письмом, если правило сработало: личное, чек, спам, корзина или оставить во входящих. "
+            "Включённое правило применяется раньше модели.",
+        )
+        _add_tipped_row(
+            form,
+            "Отправитель содержит",
+            self.rule_from_edit,
+            "Часть адреса или имени отправителя. Если заполнено, письмо должно содержать этот текст, иначе правило не сработает.",
+        )
+        _add_tipped_row(
+            form,
+            "Тема содержит",
+            self.rule_subject_edit,
+            "Часть темы письма. Если заполнено, тема должна содержать этот текст.",
+        )
+        _add_tipped_row(
+            form,
+            "Текст содержит",
+            self.rule_body_edit,
+            "Часть текста письма. Если заполнено, фрагмент или текст письма должен содержать эту строку.",
+        )
+        self.rule_enabled.setToolTip(
+            "Включённое правило сортирует подходящие письма само. Выключенное сохраняется, но не применяется."
+        )
         form.addRow(self.rule_enabled)
         new_btn = QPushButton("Новое правило")
+        new_btn.setToolTip("Очищает форму, чтобы создать отдельное правило, не изменяя выбранное.")
         new_btn.clicked.connect(self._new_rule)
         save_btn = QPushButton("Сохранить правило")
+        save_btn.setToolTip("Записывает правило. Включённое правило начнёт действовать со следующей проверки почты.")
         save_btn.clicked.connect(self._save_rule)
         del_btn = QPushButton("Удалить правило")
+        del_btn.setToolTip("Удаляет выбранное правило. Уже отсортированные письма не возвращаются.")
         del_btn.clicked.connect(self._delete_rule)
         form.addRow(new_btn)
         form.addRow(save_btn)
@@ -340,14 +455,68 @@ class MainWindow(QMainWindow):
         self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
         self.quit_on_close_check = QCheckBox("При закрытии окна полностью закрывать клиент")
         save_btn = QPushButton("Сохранить настройки")
+        save_btn.setToolTip(
+            "Записывает настройки этой вкладки. Интервал, лимит, порог и параметры LM Studio "
+            "начинают действовать сразу, без перезапуска."
+        )
         save_btn.clicked.connect(self._save_settings)
         start_lm_btn = QPushButton("Запустить LM Studio и загрузить модель")
+        start_lm_btn.setToolTip(
+            "Сразу открывает LM Studio, включает локальный сервер и загружает модель. "
+            "Не меняет сохранённые настройки."
+        )
         start_lm_btn.clicked.connect(self.start_lm_studio_bootstrap)
-        form.addRow("Адрес LM Studio", self.lm_url_edit)
-        form.addRow("Имя модели", self.lm_model_edit)
-        form.addRow("Порог уверенности", self.threshold_spin)
-        form.addRow("Интервал проверки, сек", self.interval_spin)
-        form.addRow("Лимит загрузки писем", self.mail_limit_spin)
+        _add_tipped_row(
+            form,
+            "Адрес LM Studio",
+            self.lm_url_edit,
+            "Адрес локального сервера LM Studio. Агент отправляет письма только сюда. "
+            "Если адрес неверный, модель считается недоступной и спорные письма попадают в «Вопросы».",
+        )
+        _add_tipped_row(
+            form,
+            "Имя модели",
+            self.lm_model_edit,
+            "Какую установленную модель загружать, если автовыбор выключен. "
+            "Влияет на скорость и точность сортировки. Неверное имя не даст модели загрузиться.",
+        )
+        _add_tipped_row(
+            form,
+            "Порог уверенности",
+            self.threshold_spin,
+            "Минимальная уверенность модели для автоматического действия. "
+            "Ниже порога письмо не сортируется и ждёт вас во вкладке «Вопросы». "
+            "Выше порог — меньше автоматических действий, ниже — больше.",
+        )
+        _add_tipped_row(
+            form,
+            "Интервал проверки, сек",
+            self.interval_spin,
+            "Как часто агент сам проверяет почту, пока программа работает. "
+            "Меньше интервал — чаще обращения к почте и модели. Минимум 30 секунд.",
+        )
+        _add_tipped_row(
+            form,
+            "Лимит загрузки писем",
+            self.mail_limit_spin,
+            "Сколько самых новых неотсортированных писем брать за одну проверку. "
+            "Остальные ждут следующей. Меньше лимит — проверка быстрее, больше — обрабатывается больше писем сразу.",
+        )
+        self.autostart_check.setToolTip(
+            "Добавляет агент в автозагрузку Windows. Влияет только на запуск после входа в систему, не на сортировку писем."
+        )
+        self.lm_autostart_check.setToolTip(
+            "При запуске агента открывает LM Studio и включает локальный сервер. "
+            "Если выключено, модель нужно запустить самому, иначе письма без правила попадут в «Вопросы»."
+        )
+        self.lm_autoselect_check.setToolTip(
+            "Агент сам выбирает установленную модель, которая лучше подходит этому компьютеру. "
+            "Если выключено, загружается модель из поля «Имя модели»."
+        )
+        self.quit_on_close_check.setToolTip(
+            "Крестик окна полностью закрывает агент и выгружает модель из памяти. "
+            "Если выключено, окно прячется в трей, а проверка почты продолжается."
+        )
         form.addRow(self.autostart_check)
         form.addRow(self.lm_autostart_check)
         form.addRow(self.lm_autoselect_check)
