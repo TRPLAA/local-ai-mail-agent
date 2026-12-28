@@ -94,13 +94,14 @@ class AppController:
         finally:
             self._lm_busy = False
 
-    def poll_mail(self, progress=None) -> PollResult:
+    def poll_mail(self, progress=None, log=None) -> PollResult:
         if self._shutting_down:
             return PollResult(status="Агент завершает работу", short_status="Остановлено")
         if self._busy:
             return PollResult(status="Проверка почты уже выполняется", short_status="Уже проверяю")
         self._busy = True
         report_progress = progress or (lambda _text: None)
+        report_log = log or (lambda _text: None)
         try:
             report_progress("Проверяю...")
             self.reload_engine()
@@ -120,7 +121,7 @@ class AppController:
                 report_progress(f"Проверяю {account.email}...")
                 provider = ImapMailProvider(account, self.secrets)
                 try:
-                    report = self.engine.process_account(account, provider)
+                    report = self.engine.process_account(account, provider, on_event=report_log)
                 except Exception as exc:
                     errors.append(f"{account.email}: {exc}")
                     continue

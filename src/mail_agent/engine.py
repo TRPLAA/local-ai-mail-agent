@@ -21,6 +21,16 @@ class ProcessReport:
     skipped: int = 0
     errors: list[str] = field(default_factory=list)
     lm_studio_online: bool = True
+    events: list[str] = field(default_factory=list)
+
+
+ACTION_LABELS = {
+    "personal": "личное",
+    "receipt": "чек",
+    "spam": "спам в корзину",
+    "skip": "оставить",
+    "ask_user": "спросить пользователя",
+}
 
 
 class MailEngine:
@@ -38,7 +48,12 @@ class MailEngine:
         self.learner = learner or RuleLearner(getattr(classifier, "client", None))
         self.provider_factory = provider_factory
 
-    def process_account(self, account: Account, provider: MailProvider) -> ProcessReport:
+    def process_account(
+        self,
+        account: Account,
+        provider: MailProvider,
+        on_event: Optional[Callable[[str], None]] = None,
+    ) -> ProcessReport:
         report = ProcessReport()
         report.lm_studio_online = self.classifier.client.is_available()
         provider.connect()
@@ -52,9 +67,11 @@ class MailEngine:
                     report.skipped += 1
                     continue
                 try:
-                    self._handle_message(account, provider, message, report)
+                    self._handle_message(account, provider, message, report, on_event)
                 except Exception as exc:
-                    report.errors.append(f"{account.email} / {message.subject}: {exc}")
+                    error = f"{account.email} / {message.subject}: {exc}"
+                    report.errors.append(error)
+                    self._emit(report, on_event, f"Ошибка: {error}")
         finally:
             provider.close()
         return report
@@ -108,12 +125,17 @@ class MailEngine:
         provider: MailProvider,
         message: EmailMessage,
         report: ProcessReport,
+        on_event: Optional[Callable[[str], None]] = None,
     ) -> None:
         rule = find_matching_rule(self.storage.list_rules(enabled_only=True), message)
         if rule:
             classification = classification_from_rule(rule)
         else:
             classification = self.classifier.classify(message)
+
+        source = "правило" if classification.source == "rule" else "модель"
+        action_label = ACTION_LABELS.get(classification.action, classification.action)
+        subject = message.subject or "(без темы)"
 
         if classification.uncertain or classification.action == ASK_USER:
             self.storage.add_question(
@@ -129,20 +151,55 @@ class MailEngine:
                 )
             )
             report.asked += 1
+            self._emit(
+                report,
+                on_event,
+                f"{source.capitalize()}: «{subject}» → спрашиваю вас. {classification.reason}",
+            )
             return
 
         if classification.action == "skip":
             provider.mark_seen(message.uid)
             self.storage.mark_processed(account.id, message.uid, message.message_id, "skip")
             report.processed += 1
+            self._emit(report, on_event, f"{source.capitalize()}: «{subject}» → оставить. {classification.reason}")
             return
 
         self.executor.apply(provider, account, message, classification)
         self.storage.mark_processed(account.id, message.uid, message.message_id, classification.action)
         report.processed += 1
+        done = _done_text(classification.action, account)
+        self._emit(
+            report,
+            on_event,
+            (
+                f"{source.capitalize()}: «{subject}» → {action_label} "
+                f"({classification.confidence:.2f}). {done}. {classification.reason}"
+            ),
+        )
+
+    def _emit(
+        self,
+        report: ProcessReport,
+        on_event: Optional[Callable[[str], None]],
+        text: str,
+    ) -> None:
+        report.events.append(text)
+        if on_event:
+            on_event(text)
 
     def _has_pending(self, account_id: str, uid: str) -> bool:
         return any(
             question.account_id == account_id and question.uid == uid
             for question in self.storage.list_pending_questions()
         )
+
+
+def _done_text(action: str, account: Account) -> str:
+    if action == "personal":
+        return f"Скопировано в {account.personal_folder}"
+    if action == "receipt":
+        return f"Скопировано в {account.receipt_folder}"
+    if action == "spam":
+        return f"Перемещено в {account.trash_folder}"
+    return "Действие выполнено"
