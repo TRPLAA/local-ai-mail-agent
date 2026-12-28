@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -154,15 +155,37 @@ class AppController:
             self._busy = False
 
     def answer_question(self, question_id: str, action: str) -> None:
-        question = self.storage.get_question(question_id)
-        if not question:
-            raise ValueError("Вопрос не найден")
-        account = self.storage.get_account(question.account_id)
-        if not account:
-            raise ValueError("Аккаунт не найден")
-        provider = ImapMailProvider(account, self.secrets)
-        self.engine.answer_question(question_id, action, provider)
-        self._status("Решение сохранено. Проверьте предложенное правило на вкладке «Правила».")
+        self.answer_questions([question_id], action)
+
+    def answer_questions(self, question_ids: list[str], action: str) -> None:
+        if not question_ids:
+            raise ValueError("Выберите хотя бы одно письмо")
+        grouped: dict[str, list[str]] = defaultdict(list)
+        for question_id in question_ids:
+            question = self.storage.get_question(question_id)
+            if not question:
+                raise ValueError("Вопрос не найден")
+            grouped[question.account_id].append(question_id)
+        applied = 0
+        errors: list[str] = []
+        for account_id, ids in grouped.items():
+            account = self.storage.get_account(account_id)
+            if not account:
+                errors.append("Аккаунт не найден")
+                continue
+            provider = ImapMailProvider(account, self.secrets)
+            count, account_errors = self.engine.answer_questions(ids, action, provider)
+            applied += count
+            errors.extend(account_errors)
+        if errors and applied == 0:
+            raise ValueError("; ".join(errors))
+        if applied == 1 and not errors:
+            self._status("Решение сохранено. Проверьте предложенное правило на вкладке «Правила».")
+            return
+        status = f"Решение применено к {applied} письмам. Проверьте предложенные правила на вкладке «Правила»."
+        if errors:
+            status += " Ошибки: " + "; ".join(errors)
+        self._status(status)
 
     def unload_lm_model(self) -> RuntimeResult:
         self._shutting_down = True

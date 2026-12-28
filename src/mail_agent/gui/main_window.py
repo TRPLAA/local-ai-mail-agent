@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -36,7 +37,8 @@ from mail_agent.storage import new_account_id
 QUESTION_ACTIONS = (
     ("Личное", "personal", "#2f6fed"),
     ("Чек", "receipt", "#1f9d6a"),
-    ("Спам в корзину", "spam", "#d64545"),
+    ("Спам", "spam", "#d97706"),
+    ("В корзину", "trash", "#d64545"),
     ("Оставить", "skip", "#6b7280"),
 )
 
@@ -192,6 +194,7 @@ class MainWindow(QMainWindow):
         self.host_edit = QLineEdit()
         self.personal_folder_edit = QLineEdit("Personal")
         self.receipt_folder_edit = QLineEdit("Receipts")
+        self.spam_folder_edit = QLineEdit("Spam")
         self.trash_folder_edit = QLineEdit("Trash")
         self.provider_combo.currentIndexChanged.connect(self._fill_preset_fields)
         form.addRow("Провайдер", self.provider_combo)
@@ -200,6 +203,7 @@ class MainWindow(QMainWindow):
         form.addRow("IMAP сервер", self.host_edit)
         form.addRow("Папка личных", self.personal_folder_edit)
         form.addRow("Папка чеков", self.receipt_folder_edit)
+        form.addRow("Папка спама", self.spam_folder_edit)
         form.addRow("Корзина", self.trash_folder_edit)
         add_btn = QPushButton("Сохранить аккаунт")
         add_btn.clicked.connect(self._save_account)
@@ -216,7 +220,9 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         self.questions_list = QListWidget()
+        self.questions_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.questions_list.currentItemChanged.connect(self._show_question)
+        self.questions_list.itemSelectionChanged.connect(self._show_selected_questions)
         self.question_details = QTextEdit()
         self.question_details.setReadOnly(True)
         buttons = QHBoxLayout()
@@ -253,7 +259,7 @@ class MainWindow(QMainWindow):
             buttons.addWidget(btn)
             self.question_action_buttons.append(btn)
         layout.addLayout(buttons)
-        layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение:"))
+        layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение. Можно выбрать несколько: Ctrl или Shift."))
         layout.addWidget(self.questions_list)
         layout.addWidget(self.question_details)
         self.tabs.addTab(page, "Вопросы")
@@ -267,7 +273,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(editor)
         self.rule_name_edit = QLineEdit()
         self.rule_action_combo = QComboBox()
-        self.rule_action_combo.addItems(["personal", "receipt", "spam", "skip"])
+        self.rule_action_combo.addItems(["personal", "receipt", "spam", "trash", "skip"])
         self.rule_from_edit = QLineEdit()
         self.rule_subject_edit = QLineEdit()
         self.rule_body_edit = QLineEdit()
@@ -399,6 +405,7 @@ class MainWindow(QMainWindow):
         self.host_edit.setText(dummy.imap_host)
         self.personal_folder_edit.setText(dummy.personal_folder)
         self.receipt_folder_edit.setText(dummy.receipt_folder)
+        self.spam_folder_edit.setText(dummy.spam_folder)
         self.trash_folder_edit.setText(dummy.trash_folder)
 
     def _refresh_accounts(self) -> None:
@@ -453,6 +460,7 @@ class MainWindow(QMainWindow):
             account.imap_host = self.host_edit.text().strip()
         account.personal_folder = self.personal_folder_edit.text().strip() or account.personal_folder
         account.receipt_folder = self.receipt_folder_edit.text().strip() or account.receipt_folder
+        account.spam_folder = self.spam_folder_edit.text().strip() or account.spam_folder
         account.trash_folder = self.trash_folder_edit.text().strip() or account.trash_folder
         self.controller.save_account(account, password)
         self.password_edit.clear()
@@ -468,10 +476,22 @@ class MainWindow(QMainWindow):
         self._refresh_accounts()
 
     def _show_question(self, current: QListWidgetItem, _previous=None) -> None:
-        if not current:
+        self._show_selected_questions()
+
+    def _show_selected_questions(self) -> None:
+        items = self.questions_list.selectedItems()
+        if not items:
             self.question_details.clear()
             return
-        question = self.controller.storage.get_question(current.data(Qt.UserRole))
+        if len(items) > 1:
+            lines = [f"Выбрано писем: {len(items)}", ""]
+            for item in items:
+                question = self.controller.storage.get_question(item.data(Qt.UserRole))
+                if question:
+                    lines.append(f"• {question.subject} — {question.sender}")
+            self.question_details.setPlainText("\n".join(lines))
+            return
+        question = self.controller.storage.get_question(items[0].data(Qt.UserRole))
         if not question:
             return
         self.question_details.setPlainText(
@@ -479,12 +499,12 @@ class MainWindow(QMainWindow):
         )
 
     def _answer_question(self, action: str) -> None:
-        item = self.questions_list.currentItem()
-        if not item:
-            QMessageBox.information(self, "Вопросы", "Выберите письмо.")
+        items = self.questions_list.selectedItems()
+        if not items:
+            QMessageBox.information(self, "Вопросы", "Выберите одно или несколько писем.")
             return
         try:
-            self.controller.answer_question(item.data(Qt.UserRole), action)
+            self.controller.answer_questions([item.data(Qt.UserRole) for item in items], action)
         except Exception as exc:
             QMessageBox.warning(self, "Не удалось применить решение", str(exc))
             return

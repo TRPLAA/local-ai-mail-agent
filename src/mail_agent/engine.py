@@ -27,7 +27,8 @@ class ProcessReport:
 ACTION_LABELS = {
     "personal": "личное",
     "receipt": "чек",
-    "spam": "спам в корзину",
+    "spam": "спам",
+    "trash": "в корзину",
     "skip": "оставить",
     "ask_user": "спросить пользователя",
 }
@@ -76,7 +77,13 @@ class MailEngine:
             provider.close()
         return report
 
-    def answer_question(self, question_id: str, action: str, provider: MailProvider) -> Optional[str]:
+    def answer_question(
+        self,
+        question_id: str,
+        action: str,
+        provider: MailProvider,
+        manage_connection: bool = True,
+    ) -> Optional[str]:
         question = self.storage.get_question(question_id)
         if not question or question.status != "pending":
             raise ValueError("Вопрос не найден или уже закрыт")
@@ -92,7 +99,8 @@ class MailEngine:
             subject=question.subject,
             snippet=question.snippet,
         )
-        provider.connect()
+        if manage_connection:
+            provider.connect()
         try:
             if action != "skip":
                 from mail_agent.models import Classification
@@ -111,13 +119,34 @@ class MailEngine:
             else:
                 provider.mark_seen(message.uid)
         finally:
-            provider.close()
+            if manage_connection:
+                provider.close()
 
         proposed = self.learner.propose(message, action, question.id)
         saved = self.storage.save_rule(proposed)
         self.storage.answer_question(question.id, action, saved.id)
         self.storage.mark_processed(account.id, question.uid, question.message_id, action)
         return saved.id
+
+    def answer_questions(
+        self,
+        question_ids: list[str],
+        action: str,
+        provider: MailProvider,
+    ) -> tuple[int, list[str]]:
+        applied = 0
+        errors: list[str] = []
+        provider.connect()
+        try:
+            for question_id in question_ids:
+                try:
+                    self.answer_question(question_id, action, provider, manage_connection=False)
+                    applied += 1
+                except Exception as exc:
+                    errors.append(str(exc))
+        finally:
+            provider.close()
+        return applied, errors
 
     def _handle_message(
         self,
@@ -201,5 +230,7 @@ def _done_text(action: str, account: Account) -> str:
     if action == "receipt":
         return f"Скопировано в {account.receipt_folder}"
     if action == "spam":
+        return f"Перемещено в {account.spam_folder}"
+    if action == "trash":
         return f"Перемещено в {account.trash_folder}"
     return "Действие выполнено"

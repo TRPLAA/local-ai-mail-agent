@@ -11,7 +11,7 @@ from mail_agent.rules import fallback_rule_from_answer
 RULE_PROMPT = """
 По ответу пользователя предложи правило сортировки почты.
 Верни только JSON:
-{"name":"...","match_from":"...","match_subject":"...","match_body":"...","action":"personal|receipt|spam|skip"}
+{"name":"...","match_from":"...","match_subject":"...","match_body":"...","action":"personal|receipt|spam|trash|skip"}
 Пустые поля допустимы, но хотя бы одно условие должно быть заполнено.
 """.strip()
 

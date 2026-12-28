@@ -141,7 +141,7 @@ def test_rule_matching_requires_enabled_rule():
     assert find_matching_rule([enabled], message) is enabled
 
 
-def test_spam_rule_moves_message_to_trash(tmp_path):
+def test_spam_rule_moves_message_to_spam_folder(tmp_path):
     storage = Storage(tmp_path / "db.sqlite3")
     account = _account()
     storage.upsert_account(account)
@@ -153,8 +153,54 @@ def test_spam_rule_moves_message_to_trash(tmp_path):
 
     engine.process_account(account, provider)
 
+    assert message.uid in provider.mailbox.folders[account.spam_folder]
+    assert message.uid not in provider.mailbox.folders["INBOX"]
+    assert message.uid not in provider.mailbox.folders.get(account.trash_folder, [])
+    storage.close()
+
+
+def test_trash_rule_moves_message_to_trash(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite3")
+    account = _account()
+    storage.upsert_account(account)
+    storage.save_rule(Rule(id="trash-rule", name="trash", action="trash", enabled=True, match_subject="мусор"))
+    provider = FakeMailProvider(account)
+    message = _message(subject="Мусор из рассылки")
+    provider.add_message(message)
+    engine = MailEngine(storage, Classifier(FakeLm(available=False)))
+
+    engine.process_account(account, provider)
+
     assert message.uid in provider.mailbox.folders[account.trash_folder]
     assert message.uid not in provider.mailbox.folders["INBOX"]
+    storage.close()
+
+
+def test_answering_several_questions_applies_same_action(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite3")
+    account = _account()
+    storage.upsert_account(account)
+    provider = FakeMailProvider(account)
+    first = _message(uid="11", subject="Первое")
+    second = _message(uid="12", subject="Второе")
+    provider.add_message(first)
+    provider.add_message(second)
+    engine = MailEngine(
+        storage,
+        Classifier(FakeLm(payload={"action": "uncertain", "confidence": 0.1, "reason": "?"})),
+        learner=RuleLearner(client=None),
+    )
+    engine.process_account(account, provider)
+    questions = storage.list_pending_questions()
+    assert len(questions) == 2
+
+    applied, errors = engine.answer_questions([question.id for question in questions], "trash", provider)
+
+    assert applied == 2
+    assert errors == []
+    assert storage.list_pending_questions() == []
+    assert first.uid in provider.mailbox.folders[account.trash_folder]
+    assert second.uid in provider.mailbox.folders[account.trash_folder]
     storage.close()
 
 

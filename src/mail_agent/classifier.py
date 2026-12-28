@@ -12,11 +12,12 @@ SYSTEM_PROMPT = """
 Для письма выбери одно действие:
 - personal: личная переписка
 - receipt: чек, квитанция, счёт, подтверждение оплаты
-- spam: спам или нежелательная рассылка, которую нужно отправить в корзину
+- spam: спам или нежелательная рассылка, которую нужно переместить в папку спама
+- trash: мусор, который нужно переместить в корзину
 - uncertain: нельзя уверенно решить
 
 Верни только JSON:
-{"action":"personal|receipt|spam|uncertain","confidence":0.0-1.0,"reason":"кратко"}
+{"action":"personal|receipt|spam|trash|uncertain","confidence":0.0-1.0,"reason":"кратко"}
 Если сомневаешься, всегда ставь action=uncertain.
 """.strip()
 

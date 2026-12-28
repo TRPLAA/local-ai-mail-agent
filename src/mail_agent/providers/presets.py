@@ -11,6 +11,7 @@ PROVIDER_PRESETS = {
         "inbox_folder": "INBOX",
         "personal_folder": "Personal",
         "receipt_folder": "Receipts",
+        "spam_folder": "[Gmail]/Spam",
         "trash_folder": "[Gmail]/Trash",
         "use_ssl": True,
     },
@@ -20,6 +21,7 @@ PROVIDER_PRESETS = {
         "inbox_folder": "INBOX",
         "personal_folder": "Personal",
         "receipt_folder": "Receipts",
+        "spam_folder": "Spam",
         "trash_folder": "Trash",
         "use_ssl": True,
     },
@@ -29,6 +31,7 @@ PROVIDER_PRESETS = {
         "inbox_folder": "INBOX",
         "personal_folder": "Personal",
         "receipt_folder": "Receipts",
+        "spam_folder": "Spam",
         "trash_folder": "Trash",
         "use_ssl": True,
     },
@@ -43,6 +46,7 @@ def apply_preset(account: Account, provider: str) -> Account:
     account.inbox_folder = preset["inbox_folder"]
     account.personal_folder = preset["personal_folder"]
     account.receipt_folder = preset["receipt_folder"]
+    account.spam_folder = preset["spam_folder"]
     account.trash_folder = preset["trash_folder"]
     account.use_ssl = preset["use_ssl"]
     if not account.username:

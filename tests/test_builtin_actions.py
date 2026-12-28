@@ -1,6 +1,6 @@
 import pytest
 
-from mail_agent.actions import PERSONAL_FLAG, RECEIPT_FLAG, ActionError, ActionExecutor
+from mail_agent.actions import PERSONAL_FLAG, RECEIPT_FLAG, SPAM_FLAG, ActionError, ActionExecutor
 from mail_agent.models import Account, Classification, EmailMessage
 from mail_agent.providers.presets import apply_preset
 from tests.fakes import FakeMailProvider
@@ -54,7 +54,7 @@ def test_receipt_marks_and_does_not_trash():
     assert provider.mailbox.moves == []
 
 
-def test_spam_moves_to_trash_in_mock_mailbox():
+def test_spam_moves_to_spam_folder_and_not_trash():
     account, provider, message, executor = _setup("gmail")
     executor.apply(
         provider,
@@ -63,7 +63,23 @@ def test_spam_moves_to_trash_in_mock_mailbox():
         Classification(action="spam", confidence=0.95, reason="реклама"),
     )
     assert message.uid not in provider.mailbox.folders["INBOX"]
+    assert message.uid in provider.mailbox.folders[account.spam_folder]
+    assert message.uid not in provider.mailbox.folders.get(account.trash_folder, [])
+    assert provider.mailbox.moves == [(message.uid, account.spam_folder)]
+    assert SPAM_FLAG in provider.mailbox.flags[message.uid]
+
+
+def test_trash_moves_to_trash_folder():
+    account, provider, message, executor = _setup("gmail")
+    executor.apply(
+        provider,
+        account,
+        message,
+        Classification(action="trash", confidence=0.95, reason="мусор"),
+    )
+    assert message.uid not in provider.mailbox.folders["INBOX"]
     assert message.uid in provider.mailbox.folders[account.trash_folder]
+    assert message.uid not in provider.mailbox.folders.get(account.spam_folder, [])
     assert provider.mailbox.moves == [(message.uid, account.trash_folder)]
 
 
@@ -80,7 +96,7 @@ def test_uncertain_classification_cannot_delete_or_move():
     assert provider.mailbox.moves == []
 
 
-def test_low_confidence_spam_is_not_trashed():
+def test_low_confidence_spam_is_not_moved():
     account, provider, message, executor = _setup()
     with pytest.raises(ActionError):
         executor.apply(
@@ -90,3 +106,17 @@ def test_low_confidence_spam_is_not_trashed():
             Classification(action="spam", confidence=0.4, reason="maybe", source="model"),
         )
     assert message.uid in provider.mailbox.folders["INBOX"]
+    assert provider.mailbox.moves == []
+
+
+def test_low_confidence_trash_is_not_moved():
+    account, provider, message, executor = _setup()
+    with pytest.raises(ActionError):
+        executor.apply(
+            provider,
+            account,
+            message,
+            Classification(action="trash", confidence=0.4, reason="maybe", source="model"),
+        )
+    assert message.uid in provider.mailbox.folders["INBOX"]
+    assert provider.mailbox.moves == []

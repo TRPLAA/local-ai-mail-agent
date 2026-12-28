@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     inbox_folder TEXT NOT NULL,
     personal_folder TEXT NOT NULL,
     receipt_folder TEXT NOT NULL,
+    spam_folder TEXT NOT NULL DEFAULT 'Spam',
     trash_folder TEXT NOT NULL,
     enabled INTEGER NOT NULL,
     use_ssl INTEGER NOT NULL
@@ -77,7 +78,16 @@ class Storage:
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self._ensure_account_columns()
         self._conn.commit()
+
+    def _ensure_account_columns(self) -> None:
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(accounts)")}
+        if "spam_folder" not in columns:
+            self._conn.execute("ALTER TABLE accounts ADD COLUMN spam_folder TEXT NOT NULL DEFAULT 'Spam'")
+            self._conn.execute(
+                "UPDATE accounts SET spam_folder = '[Gmail]/Spam' WHERE provider = 'gmail'"
+            )
 
     def close(self) -> None:
         self._conn.close()
@@ -89,9 +99,9 @@ class Storage:
             """
             INSERT INTO accounts (
                 id, email, provider, imap_host, imap_port, username,
-                inbox_folder, personal_folder, receipt_folder, trash_folder,
+                inbox_folder, personal_folder, receipt_folder, spam_folder, trash_folder,
                 enabled, use_ssl
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 email=excluded.email,
                 provider=excluded.provider,
@@ -101,6 +111,7 @@ class Storage:
                 inbox_folder=excluded.inbox_folder,
                 personal_folder=excluded.personal_folder,
                 receipt_folder=excluded.receipt_folder,
+                spam_folder=excluded.spam_folder,
                 trash_folder=excluded.trash_folder,
                 enabled=excluded.enabled,
                 use_ssl=excluded.use_ssl
@@ -115,6 +126,7 @@ class Storage:
                 account.inbox_folder,
                 account.personal_folder,
                 account.receipt_folder,
+                account.spam_folder,
                 account.trash_folder,
                 int(account.enabled),
                 int(account.use_ssl),
@@ -296,6 +308,7 @@ class Storage:
             inbox_folder=row["inbox_folder"],
             personal_folder=row["personal_folder"],
             receipt_folder=row["receipt_folder"],
+            spam_folder=row["spam_folder"] if "spam_folder" in row.keys() else "Spam",
             trash_folder=row["trash_folder"],
             enabled=bool(row["enabled"]),
             use_ssl=bool(row["use_ssl"]),

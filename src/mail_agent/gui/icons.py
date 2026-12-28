@@ -20,7 +20,8 @@ def action_icon(kind: str, color: str = "#ffffff", size: int = 32) -> QIcon:
     drawers = {
         "personal": _draw_person,
         "receipt": _draw_receipt,
-        "spam": _draw_trash,
+        "spam": _draw_spam,
+        "trash": _draw_trash,
         "skip": _draw_keep,
     }
     drawers.get(kind, _draw_keep)(painter, size)
@@ -50,6 +51,11 @@ def _draw_receipt(painter: QPainter, size: int) -> None:
     painter.drawLine(QPointF(size * 0.38, size * 0.34), QPointF(size * 0.62, size * 0.34))
     painter.drawLine(QPointF(size * 0.38, size * 0.48), QPointF(size * 0.62, size * 0.48))
     painter.drawLine(QPointF(size * 0.38, size * 0.60), QPointF(size * 0.54, size * 0.60))
+
+
+def _draw_spam(painter: QPainter, size: int) -> None:
+    painter.drawEllipse(QRectF(size * 0.18, size * 0.18, size * 0.64, size * 0.64))
+    painter.drawLine(QPointF(size * 0.32, size * 0.32), QPointF(size * 0.68, size * 0.68))
 
 
 def _draw_trash(painter: QPainter, size: int) -> None:

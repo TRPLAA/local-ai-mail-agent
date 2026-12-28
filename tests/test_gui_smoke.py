@@ -1,10 +1,10 @@
 import os
 
-from PySide6.QtWidgets import QApplication, QVBoxLayout
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QVBoxLayout
 
 from mail_agent.gui.app import AppController, smoke_start
 from mail_agent.gui.main_window import MainWindow
-from mail_agent.models import AppSettings
+from mail_agent.models import AppSettings, PendingQuestion
 
 
 def test_gui_smoke_starts_offscreen(tmp_path, monkeypatch):
@@ -31,12 +31,58 @@ def test_question_actions_are_colored_and_on_top(tmp_path, monkeypatch):
     assert [button.text() for button in buttons] == [
         "Личное",
         "Чек",
-        "Спам в корзину",
+        "Спам",
+        "В корзину",
         "Оставить",
     ]
+    assert window.questions_list.selectionMode() == QAbstractItemView.ExtendedSelection
     for button in buttons:
         assert not button.icon().isNull()
         assert "background-color:" in button.styleSheet()
+    window.tray.hide()
+    window.hide()
+
+
+def test_question_action_applies_to_several_selected_emails(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-bulk-questions"])
+    controller = AppController()
+    controller.storage.add_question(
+        PendingQuestion(
+            id="q1",
+            account_id="acc",
+            uid="1",
+            message_id="<1>",
+            sender="a@b.c",
+            subject="Первое",
+            snippet="текст",
+            reason="?",
+        )
+    )
+    controller.storage.add_question(
+        PendingQuestion(
+            id="q2",
+            account_id="acc",
+            uid="2",
+            message_id="<2>",
+            sender="a@b.c",
+            subject="Второе",
+            snippet="текст",
+            reason="?",
+        )
+    )
+    window = MainWindow(controller)
+    window.refresh_all()
+    window.questions_list.item(0).setSelected(True)
+    window.questions_list.item(1).setSelected(True)
+    app.processEvents()
+    assert "Выбрано писем: 2" in window.question_details.toPlainText()
+    called = []
+    window.controller.answer_questions = lambda ids, action: called.append((list(ids), action))
+    window.question_action_buttons[3].click()
+    app.processEvents()
+    assert called == [(["q1", "q2"], "trash")] or called == [(["q2", "q1"], "trash")]
     window.tray.hide()
     window.hide()
 
