@@ -274,6 +274,10 @@ class Storage:
             "auto_select_lm_model",
             "quit_on_window_close",
             "mail_load_limit",
+            "category_personal",
+            "category_receipt",
+            "category_spam",
+            "category_trash",
         ):
             if field_name in data:
                 setattr(settings, field_name, data[field_name])
@@ -290,6 +294,10 @@ class Storage:
             "auto_select_lm_model": settings.auto_select_lm_model,
             "quit_on_window_close": settings.quit_on_window_close,
             "mail_load_limit": settings.mail_load_limit,
+            "category_personal": settings.category_personal,
+            "category_receipt": settings.category_receipt,
+            "category_spam": settings.category_spam,
+            "category_trash": settings.category_trash,
         }
         for key, value in payload.items():
             self._conn.execute(

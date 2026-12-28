@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from mail_agent.autostart import AutostartManager
-from mail_agent.classifier import Classifier
+from mail_agent.classifier import Classifier, build_system_prompt
 from mail_agent.engine import MailEngine
 from mail_agent.llm.lmstudio import LmStudioClient
 from mail_agent.llm.lmstudio_runtime import LmStudioRuntime, LmStudioRuntimeError, RuntimeResult
@@ -47,7 +47,11 @@ class AppController:
     def reload_engine(self) -> None:
         settings = self.storage.load_settings()
         client = LmStudioClient(settings.lm_studio_url, settings.lm_studio_model)
-        classifier = Classifier(client, settings.confidence_threshold)
+        classifier = Classifier(
+            client,
+            settings.confidence_threshold,
+            system_prompt=build_system_prompt(settings),
+        )
         self.engine = MailEngine(
             self.storage,
             classifier,

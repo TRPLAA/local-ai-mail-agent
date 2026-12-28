@@ -105,6 +105,9 @@ def test_settings_roundtrip_keeps_lm_studio_autostart_flags(tmp_path):
     assert loaded.quit_on_window_close is True
     assert loaded.mail_load_limit == 80
     assert AppSettings().mail_load_limit == 250
+    settings.category_receipt = "только кассовые чеки"
+    storage.save_settings(settings)
+    assert storage.load_settings().category_receipt == "только кассовые чеки"
 
 
 class FakeRunner:

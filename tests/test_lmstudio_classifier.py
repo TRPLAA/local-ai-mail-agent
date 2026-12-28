@@ -2,9 +2,9 @@ import json
 
 import httpx
 
-from mail_agent.classifier import Classifier, normalize_classification
+from mail_agent.classifier import Classifier, build_system_prompt, normalize_classification
 from mail_agent.llm.lmstudio import LmStudioClient, parse_json_content
-from mail_agent.models import EmailMessage
+from mail_agent.models import AppSettings, EmailMessage
 
 
 def _message() -> EmailMessage:
@@ -26,12 +26,14 @@ class FakeLm:
         self.payload = payload or {}
         self.error = error
         self.calls = 0
+        self.last_system_prompt = ""
 
     def is_available(self) -> bool:
         return self.available
 
     def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
         self.calls += 1
+        self.last_system_prompt = system_prompt
         if self.error:
             raise self.error
         return self.payload
@@ -100,3 +102,12 @@ def test_classifier_uses_model_payload():
     result = classifier.classify(_message())
     assert result.action == "personal"
     assert result.uncertain is False
+
+
+def test_classifier_uses_edited_category_rules():
+    prompt = build_system_prompt(AppSettings(category_receipt="только фискальные чеки"))
+    assert "только фискальные чеки" in prompt
+    fake = FakeLm(payload={"action": "receipt", "confidence": 0.95, "reason": "чек"})
+    classifier = Classifier(fake, system_prompt=prompt)
+    classifier.classify(_message())
+    assert "только фискальные чеки" in fake.last_system_prompt
