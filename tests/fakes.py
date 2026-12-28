@@ -39,10 +39,16 @@ class FakeMailProvider:
         return self.list_recent()
 
     def list_recent(self) -> list[EmailMessage]:
-        messages = []
-        for uid in self.mailbox.folders.get(self.account.inbox_folder, []):
-            messages.append(self.mailbox.messages[uid])
-        return messages
+        return self.fetch_messages(self.list_inbox_uids())
+
+    def list_inbox_uids(self) -> list[str]:
+        return list(self.mailbox.folders.get(self.account.inbox_folder, []))
+
+    def fetch_message(self, uid: str) -> EmailMessage | None:
+        return self.mailbox.messages.get(uid)
+
+    def fetch_messages(self, uids: list[str]) -> list[EmailMessage]:
+        return [self.mailbox.messages[uid] for uid in uids if uid in self.mailbox.messages]
 
     def ensure_folder(self, folder: str) -> None:
         self.mailbox.folders.setdefault(folder, [])
@@ -124,7 +130,11 @@ class FakeImapConnection:
             return "OK", [b" ".join(self.unseen_uids)]
         if command == "FETCH":
             self.last_fetch = args
-            return "OK", [(b"11 (BODY[] {1})", self.raw_message)]
+            raw_uids = args[0].decode() if isinstance(args[0], bytes) else str(args[0])
+            payload = []
+            for uid in raw_uids.split(","):
+                payload.append((f"{uid} (UID {uid} BODY[] {{1}})".encode(), self.raw_message))
+            return "OK", payload
         if command in {"COPY", "MOVE", "STORE"}:
             return "OK", [b"done"]
         return "NO", [b"unsupported"]

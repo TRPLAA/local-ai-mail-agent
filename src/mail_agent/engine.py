@@ -54,28 +54,55 @@ class MailEngine:
         account: Account,
         provider: MailProvider,
         on_event: Optional[Callable[[str], None]] = None,
+        progress: Optional[Callable[[str], None]] = None,
     ) -> ProcessReport:
         report = ProcessReport()
         report.lm_studio_online = self.classifier.client.is_available()
+        report_progress = progress or (lambda _text: None)
         provider.connect()
         try:
-            messages = provider.list_recent() if hasattr(provider, "list_recent") else provider.list_unseen()
-            for message in messages:
-                if self.storage.is_processed(account.id, message.uid):
-                    report.skipped += 1
-                    continue
-                if self._has_pending(account.id, message.uid):
-                    report.skipped += 1
-                    continue
+            messages = self._load_unsorted(account, provider, report, on_event, report_progress)
+            total = len(messages)
+            for index, message in enumerate(messages, 1):
+                report_progress(f"{index}/{total}")
                 try:
                     self._handle_message(account, provider, message, report, on_event)
                 except Exception as exc:
-                    error = f"{account.email} / {message.subject}: {exc}"
+                    error = f"{message.subject}: {exc}"
                     report.errors.append(error)
-                    self._emit(report, on_event, f"Ошибка: {error}")
+                    self._emit(report, on_event, f"Ошибка: {message.subject or '(без темы)'}")
         finally:
             provider.close()
         return report
+
+    def _load_unsorted(
+        self,
+        account: Account,
+        provider: MailProvider,
+        report: ProcessReport,
+        on_event: Optional[Callable[[str], None]],
+        progress: Callable[[str], None],
+    ) -> list[EmailMessage]:
+        progress("Ищу неотсортированные")
+        if hasattr(provider, "list_inbox_uids") and hasattr(provider, "fetch_messages"):
+            unsorted_uids = []
+            for uid in provider.list_inbox_uids():
+                if self.storage.is_processed(account.id, uid) or self._has_pending(account.id, uid):
+                    report.skipped += 1
+                    continue
+                unsorted_uids.append(uid)
+            progress(f"Загружаю {len(unsorted_uids)}")
+            messages = provider.fetch_messages(unsorted_uids) if unsorted_uids else []
+        else:
+            loaded = provider.list_recent() if hasattr(provider, "list_recent") else provider.list_unseen()
+            messages = []
+            for message in loaded:
+                if self.storage.is_processed(account.id, message.uid) or self._has_pending(account.id, message.uid):
+                    report.skipped += 1
+                    continue
+                messages.append(message)
+        self._emit(report, on_event, f"Неотсортированных: {len(messages)}")
+        return messages
 
     def answer_question(
         self,
@@ -162,7 +189,6 @@ class MailEngine:
         else:
             classification = self.classifier.classify(message)
 
-        source = "правило" if classification.source == "rule" else "модель"
         action_label = ACTION_LABELS.get(classification.action, classification.action)
         subject = message.subject or "(без темы)"
 
@@ -180,32 +206,20 @@ class MailEngine:
                 )
             )
             report.asked += 1
-            self._emit(
-                report,
-                on_event,
-                f"{source.capitalize()}: «{subject}» → спрашиваю вас. {classification.reason}",
-            )
+            self._emit(report, on_event, f"Вопрос: {subject}")
             return
 
         if classification.action == "skip":
             provider.mark_seen(message.uid)
             self.storage.mark_processed(account.id, message.uid, message.message_id, "skip")
             report.processed += 1
-            self._emit(report, on_event, f"{source.capitalize()}: «{subject}» → оставить. {classification.reason}")
+            self._emit(report, on_event, f"Оставить: {subject}")
             return
 
         self.executor.apply(provider, account, message, classification)
         self.storage.mark_processed(account.id, message.uid, message.message_id, classification.action)
         report.processed += 1
-        done = _done_text(classification.action, account)
-        self._emit(
-            report,
-            on_event,
-            (
-                f"{source.capitalize()}: «{subject}» → {action_label} "
-                f"({classification.confidence:.2f}). {done}. {classification.reason}"
-            ),
-        )
+        self._emit(report, on_event, f"{action_label.capitalize()}: {subject}")
 
     def _emit(
         self,
@@ -222,15 +236,3 @@ class MailEngine:
             question.account_id == account_id and question.uid == uid
             for question in self.storage.list_pending_questions()
         )
-
-
-def _done_text(action: str, account: Account) -> str:
-    if action == "personal":
-        return f"Скопировано в {account.personal_folder}"
-    if action == "receipt":
-        return f"Скопировано в {account.receipt_folder}"
-    if action == "spam":
-        return f"Перемещено в {account.spam_folder}"
-    if action == "trash":
-        return f"Перемещено в {account.trash_folder}"
-    return "Действие выполнено"

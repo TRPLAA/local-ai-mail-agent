@@ -62,10 +62,32 @@ def test_imap_provider_reads_unseen_with_mock_connection(tmp_path):
     assert fake.logged_in is False
     assert fake.username == "user@gmail.com"
     assert fake.password == "gmail-app-password"
-    assert fake.last_fetch[-1] == "(BODY.PEEK[])"
+    assert fake.last_fetch[-1] == "(UID BODY.PEEK[])"
     assert len(messages) == 1
     assert messages[0].subject == "Your receipt"
     assert "payment" in messages[0].snippet.lower()
+
+
+def test_imap_provider_loads_all_inbox_uids_not_only_last_forty(tmp_path):
+    secrets = SecretStore(MemorySecretBackend())
+    account = apply_preset(
+        Account(id="acc-g", email="user@gmail.com", provider="", imap_host=""),
+        "gmail",
+    )
+    secrets.save_password(account.id, "gmail-app-password")
+    fake = FakeImapConnection(account.imap_host, account.imap_port)
+    fake.unseen_uids = [str(uid).encode() for uid in range(1, 56)]
+
+    provider = ImapMailProvider(account, secrets, imap_factory=lambda host, port: fake)
+    provider.connect()
+    uids = provider.list_inbox_uids()
+    messages = provider.fetch_messages(uids)
+    provider.close()
+
+    assert len(uids) == 55
+    assert len(messages) == 55
+    assert uids[0] == "1"
+    assert uids[-1] == "55"
 
 
 def test_html_newsletter_drops_style_blocks():

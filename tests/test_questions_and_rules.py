@@ -44,7 +44,7 @@ def test_uncertain_email_creates_persistent_question(tmp_path):
     assert len(pending) == 1
     assert pending[0].subject == "Купи сейчас"
     assert provider.mailbox.moves == []
-    assert any("спрашиваю вас" in event for event in report.events)
+    assert any(event.startswith("Вопрос:") for event in report.events)
     storage.close()
 
 
@@ -204,6 +204,28 @@ def test_answering_several_questions_applies_same_action(tmp_path):
     storage.close()
 
 
+def test_all_unsorted_inbox_mail_is_loaded_beyond_forty(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite3")
+    account = _account()
+    storage.upsert_account(account)
+    provider = FakeMailProvider(account)
+    for index in range(1, 46):
+        provider.add_message(_message(uid=str(index), subject=f"Письмо {index}"))
+    storage.mark_processed(account.id, "1", "<1>", "skip")
+    engine = MailEngine(
+        storage,
+        Classifier(FakeLm(payload={"action": "receipt", "confidence": 0.96, "reason": "чек"})),
+    )
+
+    report = engine.process_account(account, provider)
+
+    assert report.skipped == 1
+    assert report.processed == 44
+    assert any(event == "Неотсортированных: 44" for event in report.events)
+    assert storage.is_processed(account.id, "45")
+    storage.close()
+
+
 def test_already_opened_inbox_mail_is_still_classified(tmp_path):
     storage = Storage(tmp_path / "db.sqlite3")
     account = _account()
@@ -221,5 +243,5 @@ def test_already_opened_inbox_mail_is_still_classified(tmp_path):
 
     assert report.processed == 1
     assert storage.is_processed(account.id, message.uid)
-    assert any("чек" in event and "Скопировано" in event for event in report.events)
+    assert any(event.startswith("Чек:") for event in report.events)
     storage.close()
