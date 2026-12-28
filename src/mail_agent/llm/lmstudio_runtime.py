@@ -248,38 +248,52 @@ class LmStudioRuntime:
         if not self._daemon_running() and not self._lm_studio_running():
             return RuntimeResult(ok=True, message="LM Studio не запущен, выгружать нечего", model_key=model_key)
 
-        loaded = self.loaded_model_keys()
-        if not loaded:
+        loaded = self._loaded_model_keys()
+        if loaded == []:
             return RuntimeResult(ok=True, message="В памяти нет загруженной модели", model_key=model_key)
 
         target = (model_key or "").strip()
-        if target and not is_placeholder_model(target):
-            if not _any_loaded_matches(loaded, target):
-                return RuntimeResult(
-                    ok=True,
-                    message=f"Модель {target} уже не загружена",
-                    model_key=target,
-                )
-            result = self.runner.run([str(lms), "unload", target], timeout=45.0)
-            if result.returncode != 0:
-                result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
-        else:
-            result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
-
-        if result.returncode != 0:
-            details = (result.stderr or result.stdout).strip()
+        if loaded and target and not is_placeholder_model(target) and not _any_loaded_matches(loaded, target):
             return RuntimeResult(
-                ok=False,
-                message="Не удалось выгрузить модель из памяти"
-                + (f": {details}" if details else ""),
+                ok=True,
+                message=f"Модель {target} уже не загружена",
                 model_key=target,
             )
 
-        remaining = self.loaded_model_keys()
-        if target and _any_loaded_matches(remaining, target):
+        last_error = ""
+        for attempt in range(1, 4):
+            if target and not is_placeholder_model(target) and loaded:
+                result = self.runner.run([str(lms), "unload", target], timeout=45.0)
+                if result.returncode != 0:
+                    result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
+            else:
+                result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
+            if result.returncode != 0:
+                last_error = (result.stderr or result.stdout).strip()
+            remaining = self._loaded_model_keys()
+            if remaining == []:
+                return RuntimeResult(
+                    ok=True,
+                    message=f"Модель выгружена из памяти: {target or 'все локальные модели'}",
+                    model_key=target,
+                )
+            if remaining is not None and target and not _any_loaded_matches(remaining, target):
+                return RuntimeResult(
+                    ok=True,
+                    message=f"Модель выгружена из памяти: {target}",
+                    model_key=target,
+                )
+            if remaining:
+                loaded = remaining
+            if attempt < 3:
+                self.sleeper(1.0)
+
+        remaining = self._loaded_model_keys() or loaded or []
+        if remaining:
             return RuntimeResult(
                 ok=False,
-                message=f"Модель {target} всё ещё загружена",
+                message="Не удалось выгрузить модель из памяти"
+                + (f": {last_error}" if last_error else f". Всё ещё загружена: {', '.join(remaining)}"),
                 model_key=target,
             )
         return RuntimeResult(
@@ -289,10 +303,13 @@ class LmStudioRuntime:
         )
 
     def loaded_model_keys(self) -> list[str]:
+        return self._loaded_model_keys() or []
+
+    def _loaded_model_keys(self) -> Optional[list[str]]:
         lms = self._resolve_lms()
         result = self.runner.run([str(lms), "ps", "--json"], timeout=20.0)
         if result.returncode != 0:
-            return []
+            return None
         payload = _parse_json_payload(result.stdout)
         keys: list[str] = []
         if isinstance(payload, list):

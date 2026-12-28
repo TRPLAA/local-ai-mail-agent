@@ -119,6 +119,7 @@ class FakeRunner:
         self.loaded: list[str] = []
         self.models = [GEMMA_E4B, GEMMA_26B, QWEN_9B, EMBEDDING]
         self.load_failures_left = 0
+        self.ps_failures_left = 0
 
     def run(self, args: list[str], timeout: float = 60.0) -> CommandResult:
         self.commands.append(args)
@@ -140,6 +141,9 @@ class FakeRunner:
         if "ps" in args:
             import json
 
+            if self.ps_failures_left:
+                self.ps_failures_left -= 1
+                return CommandResult(1, "", "busy")
             payload = [{"modelKey": key} for key in self.loaded]
             return CommandResult(0, json.dumps(payload))
         if "load" in args:
@@ -260,6 +264,24 @@ def test_runtime_unloads_agent_model(tmp_path):
     assert result.ok is True
     assert runner.loaded == ["google/gemma-4-e4b"]
     assert any(command[1] == "unload" and command[2] == "qwen/qwen3.5-9b" for command in runner.commands)
+
+
+def test_runtime_unload_retries_when_model_list_is_busy(tmp_path):
+    runner = FakeRunner()
+    runner.running = True
+    runner.loaded = ["qwen/qwen3.5-9b"]
+    runner.ps_failures_left = 1
+    runtime = LmStudioRuntime(
+        runner=runner,
+        sleeper=lambda _seconds: None,
+        lms_path=tmp_path / "lms.exe",
+    )
+    (tmp_path / "lms.exe").write_text("", encoding="utf-8")
+
+    result = runtime.unload_model("qwen/qwen3.5-9b")
+    assert result.ok is True
+    assert runner.loaded == []
+    assert any(len(command) > 1 and command[1] == "unload" for command in runner.commands)
 
 
 def test_runtime_unload_is_noop_when_nothing_loaded(tmp_path):

@@ -81,6 +81,7 @@ class Storage:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
         self._ensure_account_columns()
+        self._migrate_parallel_workers_default()
         self._conn.commit()
 
     def _ensure_account_columns(self) -> None:
@@ -90,6 +91,32 @@ class Storage:
             self._conn.execute(
                 "UPDATE accounts SET spam_folder = '[Gmail]/Spam' WHERE provider = 'gmail'"
             )
+
+    def _migrate_parallel_workers_default(self) -> None:
+        flag = self._conn.execute(
+            "SELECT value FROM settings WHERE key = ?",
+            ("parallel_workers_default_migrated",),
+        ).fetchone()
+        if flag:
+            return
+        row = self._conn.execute(
+            "SELECT value FROM settings WHERE key = ?",
+            ("parallel_workers",),
+        ).fetchone()
+        if row is not None:
+            try:
+                current = int(json.loads(row["value"]))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                current = 4
+            if current == 4:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    ("parallel_workers", json.dumps(2)),
+                )
+        self._conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            ("parallel_workers_default_migrated", json.dumps(True)),
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -291,6 +318,12 @@ class Storage:
         with self._lock:
             self._conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
             self._conn.commit()
+
+    def delete_disabled_rules(self) -> int:
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM rules WHERE enabled = 0")
+            self._conn.commit()
+            return int(cursor.rowcount or 0)
 
     def load_settings(self) -> AppSettings:
         with self._lock:

@@ -86,6 +86,7 @@ def test_question_action_applies_to_several_selected_emails(tmp_path, monkeypatc
         window._answer_thread.wait(3000)
         app.processEvents()
     assert called == [(["q1", "q2"], "trash")] or called == [(["q2", "q1"], "trash")]
+    assert "В очередь:" in window.user_action_log.toPlainText()
     window.tray.hide()
     window.hide()
 
@@ -272,7 +273,7 @@ def test_mail_load_limit_defaults_to_250_and_is_saved(tmp_path, monkeypatch):
     window.hide()
 
 
-def test_parallel_workers_defaults_to_four_and_is_saved(tmp_path, monkeypatch):
+def test_parallel_workers_defaults_to_two_and_is_saved(tmp_path, monkeypatch):
     monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication(["mail-agent-parallel-workers"])
@@ -282,11 +283,11 @@ def test_parallel_workers_defaults_to_four_and_is_saved(tmp_path, monkeypatch):
     )
     controller = AppController()
     window = MainWindow(controller)
-    assert window.parallel_workers_spin.value() == 4
-    window.parallel_workers_spin.setValue(2)
+    assert window.parallel_workers_spin.value() == 2
+    window.parallel_workers_spin.setValue(3)
     window._save_settings()
     app.processEvents()
-    assert controller.storage.load_settings().parallel_workers == 2
+    assert controller.storage.load_settings().parallel_workers == 3
     window.tray.hide()
     window.hide()
 

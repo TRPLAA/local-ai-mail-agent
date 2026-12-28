@@ -50,6 +50,7 @@ class MailEngine:
         self.executor = executor or ActionExecutor()
         self.learner = learner or RuleLearner(getattr(classifier, "client", None))
         self.provider_factory = provider_factory
+        self.should_stop: Callable[[], bool] = lambda: False
 
     def process_account(
         self,
@@ -68,6 +69,8 @@ class MailEngine:
             workers = self._worker_count()
             if workers <= 1 or total <= 1:
                 for index, message in enumerate(messages, 1):
+                    if self.should_stop():
+                        break
                     subject = _short_subject(message.subject)
                     report_progress(f"Разбираю {index} из {total}: {subject}")
                     try:
@@ -107,6 +110,8 @@ class MailEngine:
         progress(f"Разбираю параллельно: 0 из {total}")
 
         def work(message: EmailMessage) -> None:
+            if self.should_stop():
+                return
             classification = self._classify_message(message)
             worker_provider, owned = self._borrow_provider(account, provider)
             try:

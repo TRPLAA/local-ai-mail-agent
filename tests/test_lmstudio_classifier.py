@@ -33,7 +33,7 @@ class FakeLm:
     def is_available(self) -> bool:
         return self.available
 
-    def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
+    def chat_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 160) -> dict:
         with self._lock:
             self.calls += 1
             self.last_system_prompt = system_prompt

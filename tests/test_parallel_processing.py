@@ -42,7 +42,7 @@ class SlowLm:
     def is_available(self) -> bool:
         return True
 
-    def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
+    def chat_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 160) -> dict:
         with self._lock:
             self.calls += 1
             self.current += 1
@@ -129,5 +129,5 @@ def test_settings_roundtrip_keeps_parallel_workers(tmp_path):
     storage = Storage(tmp_path / "settings.sqlite3")
     storage.save_settings(AppSettings(parallel_workers=3))
     assert storage.load_settings().parallel_workers == 3
-    assert AppSettings().parallel_workers == 4
+    assert AppSettings().parallel_workers == 2
     storage.close()

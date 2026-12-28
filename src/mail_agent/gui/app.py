@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Optional
@@ -16,6 +17,7 @@ from mail_agent.llm.lmstudio_runtime import LmStudioRuntime, LmStudioRuntimeErro
 from mail_agent.models import Account, AppSettings
 from mail_agent.providers.imap_client import ImapMailProvider
 from mail_agent.rule_learning import RuleLearner
+from mail_agent.rule_summary import RuleSummarizer, RuleSummaryProposal, apply_rule_summary
 from mail_agent.secrets_store import SecretStore
 from mail_agent.storage import Storage
 
@@ -38,6 +40,9 @@ class AppController:
         self._busy = False
         self._lm_busy = False
         self._shutting_down = False
+        self._user_queue: list[dict] = []
+        self._user_queue_lock = threading.Lock()
+        self._user_busy_label = ""
         self.lm_runtime = LmStudioRuntime()
         self.reload_engine()
 
@@ -58,6 +63,8 @@ class AppController:
             learner=RuleLearner(client),
             provider_factory=lambda account: ImapMailProvider(account, self.secrets),
         )
+        self.engine.should_stop = lambda: self._shutting_down
+        self.rule_summarizer = RuleSummarizer(client)
 
     def save_account(self, account: Account, password: str) -> None:
         self.storage.upsert_account(account)
@@ -167,7 +174,9 @@ class AppController:
     def answer_question(self, question_id: str, action: str) -> None:
         self.answer_questions([question_id], action)
 
-    def answer_questions(self, question_ids: list[str], action: str) -> None:
+    def answer_questions(self, question_ids: list[str], action: str) -> str:
+        if self._shutting_down:
+            raise ValueError("Агент завершает работу")
         if not question_ids:
             raise ValueError("Выберите хотя бы одно письмо")
         grouped: dict[str, list[str]] = defaultdict(list)
@@ -179,6 +188,8 @@ class AppController:
         applied = 0
         errors: list[str] = []
         for account_id, ids in grouped.items():
+            if self._shutting_down:
+                break
             account = self.storage.get_account(account_id)
             if not account:
                 errors.append("Аккаунт не найден")
@@ -190,12 +201,52 @@ class AppController:
         if errors and applied == 0:
             raise ValueError("; ".join(errors))
         if applied == 1 and not errors:
-            self._status("Решение сохранено. Проверьте предложенное правило на вкладке «Правила».")
-            return
+            return "Решение сохранено. Проверьте предложенное правило на вкладке «Правила»."
         status = f"Решение применено к {applied} письмам. Проверьте предложенные правила на вкладке «Правила»."
         if errors:
             status += " Ошибки: " + "; ".join(errors)
-        self._status(status)
+        return status
+
+    def enqueue_user_action(self, question_ids: list[str], action: str, title: str) -> int:
+        with self._user_queue_lock:
+            self._user_queue.append(
+                {
+                    "ids": list(question_ids),
+                    "action": action,
+                    "title": title,
+                }
+            )
+            return len(self._user_queue)
+
+    def pop_user_action(self) -> Optional[dict]:
+        with self._user_queue_lock:
+            if not self._user_queue:
+                self._user_busy_label = ""
+                return None
+            item = self._user_queue.pop(0)
+            self._user_busy_label = item["title"]
+            return item
+
+    def user_queue_snapshot(self) -> tuple[str, list[str]]:
+        with self._user_queue_lock:
+            pending = [item["title"] for item in self._user_queue]
+            return self._user_busy_label, pending
+
+    def summarize_rules(self) -> RuleSummaryProposal:
+        deleted = self.storage.delete_disabled_rules()
+        settings = self.storage.load_settings()
+        rules = self.storage.list_rules(enabled_only=True)
+        return self.rule_summarizer.summarize(settings, rules, deleted_inactive=deleted)
+
+    def apply_rule_summary(self, proposal: RuleSummaryProposal) -> None:
+        settings = self.storage.load_settings()
+        apply_rule_summary(settings, proposal)
+        self.save_settings(settings)
+        if proposal.new_rule:
+            self.storage.save_rule(proposal.new_rule)
+
+    def begin_shutdown(self) -> None:
+        self._shutting_down = True
 
     def unload_lm_model(self) -> RuntimeResult:
         self._shutting_down = True
