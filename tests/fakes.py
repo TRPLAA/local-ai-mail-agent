@@ -36,11 +36,13 @@ class FakeMailProvider:
         self.mailbox.flags.setdefault(message.uid, set())
 
     def list_unseen(self) -> list[EmailMessage]:
-        unseen = []
+        return self.list_recent()
+
+    def list_recent(self) -> list[EmailMessage]:
+        messages = []
         for uid in self.mailbox.folders.get(self.account.inbox_folder, []):
-            if r"\Seen" not in self.mailbox.flags.get(uid, set()):
-                unseen.append(self.mailbox.messages[uid])
-        return unseen
+            messages.append(self.mailbox.messages[uid])
+        return messages
 
     def ensure_folder(self, folder: str) -> None:
         self.mailbox.folders.setdefault(folder, [])
@@ -79,6 +81,7 @@ class FakeImapConnection:
         self.password = None
         self.created_folders: list[str] = []
         self.unseen_uids = [b"11"]
+        self.last_fetch = None
         self.raw_message = (
             b"From: Shop <shop@example.com>\r\n"
             b"Subject: Your receipt\r\n"
@@ -112,7 +115,8 @@ class FakeImapConnection:
         if command == "SEARCH":
             return "OK", [b" ".join(self.unseen_uids)]
         if command == "FETCH":
-            return "OK", [(b"11 (RFC822 {1})", self.raw_message)]
+            self.last_fetch = args
+            return "OK", [(b"11 (BODY[] {1})", self.raw_message)]
         if command in {"COPY", "MOVE", "STORE"}:
             return "OK", [b"done"]
         return "NO", [b"unsupported"]

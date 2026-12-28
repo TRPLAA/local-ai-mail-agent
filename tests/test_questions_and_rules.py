@@ -155,3 +155,23 @@ def test_spam_rule_moves_message_to_trash(tmp_path):
     assert message.uid in provider.mailbox.folders[account.trash_folder]
     assert message.uid not in provider.mailbox.folders["INBOX"]
     storage.close()
+
+
+def test_already_opened_inbox_mail_is_still_classified(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite3")
+    account = _account()
+    storage.upsert_account(account)
+    provider = FakeMailProvider(account)
+    message = _message(uid="seen-1", subject="Чек из магазина")
+    provider.add_message(message)
+    provider.mark_seen(message.uid)
+    engine = MailEngine(
+        storage,
+        Classifier(FakeLm(payload={"action": "receipt", "confidence": 0.96, "reason": "чек"})),
+    )
+
+    report = engine.process_account(account, provider)
+
+    assert report.processed == 1
+    assert storage.is_processed(account.id, message.uid)
+    storage.close()

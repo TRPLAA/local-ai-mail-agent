@@ -43,7 +43,8 @@ class MailEngine:
         report.lm_studio_online = self.classifier.client.is_available()
         provider.connect()
         try:
-            for message in provider.list_unseen():
+            messages = provider.list_recent() if hasattr(provider, "list_recent") else provider.list_unseen()
+            for message in messages:
                 if self.storage.is_processed(account.id, message.uid):
                     report.skipped += 1
                     continue

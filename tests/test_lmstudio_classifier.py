@@ -71,6 +71,8 @@ def test_lm_studio_client_uses_local_openai_api():
         if request.url.path.endswith("/chat/completions"):
             body = json.loads(request.content.decode())
             assert body["model"] == "qwen-local"
+            assert body["max_tokens"] == 160
+            assert body["reasoning_effort"] == "none"
             assert "127.0.0.1" in str(request.url) or request.url.host in {"127.0.0.1", "localhost"}
             content = json.dumps({"action": "receipt", "confidence": 0.88, "reason": "чек"})
             return httpx.Response(

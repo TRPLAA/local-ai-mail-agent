@@ -21,7 +21,7 @@ class LmStudioClient:
         self,
         base_url: str = "http://127.0.0.1:1234/v1",
         model: str = "local-model",
-        timeout: float = 60.0,
+        timeout: float = 180.0,
         transport: Optional[httpx.BaseTransport] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -55,6 +55,8 @@ class LmStudioClient:
         body = {
             "model": self.model,
             "temperature": 0.1,
+            "max_tokens": 160,
+            "reasoning_effort": "none",
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
