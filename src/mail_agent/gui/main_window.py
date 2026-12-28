@@ -130,11 +130,10 @@ class MainWindow(QMainWindow):
 
     def start_mail_poll(self) -> None:
         if self._mail_thread and self._mail_thread.isRunning():
-            self.set_poll_status("Уже проверяю")
             return
         self.poll_btn.setEnabled(False)
-        self.set_poll_status("Проверяю...")
-        self.set_status("Проверяю новые письма...")
+        self.set_poll_status("Подключаюсь к почте")
+        self.set_status("Подключаюсь к почте")
         self.append_log("Проверяю неотсортированные письма")
         self._mail_thread = MailPollThread(self.controller)
         self._mail_thread.progress.connect(self._on_mail_poll_progress)

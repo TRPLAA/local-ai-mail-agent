@@ -99,12 +99,12 @@ class AppController:
         if self._shutting_down:
             return PollResult(status="Агент завершает работу", short_status="Остановлено")
         if self._busy:
-            return PollResult(status="Проверка почты уже выполняется", short_status="Уже проверяю")
+            return PollResult(status="Проверка почты уже выполняется", short_status="Проверка уже идёт")
         self._busy = True
         report_progress = progress or (lambda _text: None)
         report_log = log or (lambda _text: None)
         try:
-            report_progress("Проверяю...")
+            report_progress("Подключаюсь к почте")
             self.reload_engine()
             online = self.engine.classifier.client.is_available()
             accounts = [account for account in self.storage.list_accounts() if account.enabled]
@@ -119,7 +119,7 @@ class AppController:
             for account in accounts:
                 if self._shutting_down:
                     break
-                report_progress(f"Проверяю {account.email}...")
+                report_progress(f"Открываю ящик {account.email}")
                 provider = ImapMailProvider(account, self.secrets)
                 try:
                     report = self.engine.process_account(

@@ -81,13 +81,16 @@ def test_imap_provider_loads_all_inbox_uids_not_only_last_forty(tmp_path):
     provider = ImapMailProvider(account, secrets, imap_factory=lambda host, port: fake)
     provider.connect()
     uids = provider.list_inbox_uids()
-    messages = provider.fetch_messages(uids)
+    progress = []
+    messages = provider.fetch_messages(uids, progress=lambda done, total: progress.append((done, total)))
     provider.close()
 
     assert len(uids) == 55
     assert len(messages) == 55
     assert uids[0] == "1"
     assert uids[-1] == "55"
+    assert progress[0] == (0, 55)
+    assert progress[-1] == (55, 55)
 
 
 def test_html_newsletter_drops_style_blocks():

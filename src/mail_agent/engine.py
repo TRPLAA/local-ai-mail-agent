@@ -64,7 +64,8 @@ class MailEngine:
             messages = self._load_unsorted(account, provider, report, on_event, report_progress)
             total = len(messages)
             for index, message in enumerate(messages, 1):
-                report_progress(f"{index}/{total}")
+                subject = _short_subject(message.subject)
+                report_progress(f"Разбираю {index} из {total}: {subject}")
                 try:
                     self._handle_message(account, provider, message, report, on_event)
                 except Exception as exc:
@@ -83,7 +84,7 @@ class MailEngine:
         on_event: Optional[Callable[[str], None]],
         progress: Callable[[str], None],
     ) -> list[EmailMessage]:
-        progress("Ищу неотсортированные")
+        progress(f"Ищу письма в {account.email}")
         if hasattr(provider, "list_inbox_uids") and hasattr(provider, "fetch_messages"):
             unsorted_uids = []
             for uid in provider.list_inbox_uids():
@@ -91,8 +92,14 @@ class MailEngine:
                     report.skipped += 1
                     continue
                 unsorted_uids.append(uid)
-            progress(f"Загружаю {len(unsorted_uids)}")
-            messages = provider.fetch_messages(unsorted_uids) if unsorted_uids else []
+            progress(f"Загружаю письма {account.email}: 0 из {len(unsorted_uids)}")
+
+            def _fetch_progress(done: int, total: int) -> None:
+                progress(f"Загружаю письма {account.email}: {done} из {total}")
+
+            messages = (
+                provider.fetch_messages(unsorted_uids, progress=_fetch_progress) if unsorted_uids else []
+            )
         else:
             loaded = provider.list_recent() if hasattr(provider, "list_recent") else provider.list_unseen()
             messages = []
@@ -236,3 +243,10 @@ class MailEngine:
             question.account_id == account_id and question.uid == uid
             for question in self.storage.list_pending_questions()
         )
+
+
+def _short_subject(subject: str, limit: int = 70) -> str:
+    text = (subject or "").strip() or "(без темы)"
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"

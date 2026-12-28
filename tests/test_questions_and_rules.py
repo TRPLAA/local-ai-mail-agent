@@ -219,11 +219,14 @@ def test_all_unsorted_inbox_mail_is_loaded_beyond_forty(tmp_path):
         Classifier(FakeLm(payload={"action": "receipt", "confidence": 0.96, "reason": "чек"})),
     )
 
-    report = engine.process_account(account, provider)
+    progress = []
+    report = engine.process_account(account, provider, progress=progress.append)
 
     assert report.skipped == 1
     assert report.processed == 44
     assert any(event == "Неотсортированных: 44" for event in report.events)
+    assert any(text.startswith("Загружаю письма user@yandex.ru:") for text in progress)
+    assert any(text.startswith("Разбираю 1 из 44:") for text in progress)
     assert storage.is_processed(account.id, "45")
     storage.close()
 

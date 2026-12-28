@@ -130,6 +130,24 @@ def test_poll_button_starts_background_check(tmp_path, monkeypatch):
     window.hide()
 
 
+def test_second_poll_keeps_current_work_status(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-keep-status"])
+    controller = AppController()
+    window = MainWindow(controller)
+    window._mail_thread = type("BusyThread", (), {"isRunning": lambda self: True})()
+    window.set_status("Загружаю письма user@gmail.com: 250 из 7511")
+    window.set_poll_status("Загружаю письма user@gmail.com: 250 из 7511")
+    window.start_mail_poll()
+    app.processEvents()
+    assert window.status_label.text() == "Загружаю письма user@gmail.com: 250 из 7511"
+    assert window.poll_status_label.text() == "Загружаю письма user@gmail.com: 250 из 7511"
+    window._mail_thread = None
+    window.tray.hide()
+    window.hide()
+
+
 def test_close_hides_to_tray_by_default(tmp_path, monkeypatch):
     monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

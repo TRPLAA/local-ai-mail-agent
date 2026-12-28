@@ -47,8 +47,11 @@ class FakeMailProvider:
     def fetch_message(self, uid: str) -> EmailMessage | None:
         return self.mailbox.messages.get(uid)
 
-    def fetch_messages(self, uids: list[str]) -> list[EmailMessage]:
-        return [self.mailbox.messages[uid] for uid in uids if uid in self.mailbox.messages]
+    def fetch_messages(self, uids: list[str], progress=None) -> list[EmailMessage]:
+        messages = [self.mailbox.messages[uid] for uid in uids if uid in self.mailbox.messages]
+        if progress:
+            progress(len(messages), len(uids))
+        return messages
 
     def ensure_folder(self, folder: str) -> None:
         self.mailbox.folders.setdefault(folder, [])
