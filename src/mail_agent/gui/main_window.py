@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -33,6 +33,19 @@ from mail_agent.providers.presets import apply_preset
 from mail_agent.storage import new_account_id
 
 
+class LmStudioBootstrapThread(QThread):
+    progress = Signal(str)
+    finished_with_result = Signal(object)
+
+    def __init__(self, controller) -> None:
+        super().__init__()
+        self.controller = controller
+
+    def run(self) -> None:
+        result = self.controller.ensure_lm_studio(progress=self.progress.emit)
+        self.finished_with_result.emit(result)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, controller) -> None:
         super().__init__()
@@ -50,7 +63,33 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.controller.poll_mail)
+        self._lm_thread = None
         self._restart_timer()
+
+    def start_lm_studio_bootstrap(self) -> None:
+        settings = self.controller.storage.load_settings()
+        if not settings.auto_start_lm_studio:
+            self.append_log("Автозапуск LM Studio выключен")
+            return
+        if self._lm_thread and self._lm_thread.isRunning():
+            return
+        self.set_status("Запускаю LM Studio и подбираю модель...")
+        self.append_log("Запускаю LM Studio и подбираю модель для сортировки почты")
+        self._lm_thread = LmStudioBootstrapThread(self.controller)
+        self._lm_thread.progress.connect(self._on_lm_studio_progress)
+        self._lm_thread.finished_with_result.connect(self._on_lm_studio_ready)
+        self._lm_thread.start()
+
+    def _on_lm_studio_progress(self, text: str) -> None:
+        self.set_status(text)
+        self.append_log(text)
+
+    def _on_lm_studio_ready(self, result) -> None:
+        if getattr(result, "ok", False):
+            self.set_status(getattr(result, "message", "LM Studio готов"))
+        else:
+            self.set_status(getattr(result, "message", "LM Studio не удалось подготовить"))
+        self.refresh_all()
 
     def _build_status_tab(self) -> None:
         page = QWidget()
@@ -166,16 +205,25 @@ class MainWindow(QMainWindow):
         self.interval_spin = QSpinBox()
         self.interval_spin.setRange(30, 3600)
         self.autostart_check = QCheckBox("Запускать вместе с Windows")
+        self.lm_autostart_check = QCheckBox("Запускать LM Studio при старте агента")
+        self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
         save_btn = QPushButton("Сохранить настройки")
         save_btn.clicked.connect(self._save_settings)
+        start_lm_btn = QPushButton("Запустить LM Studio и загрузить модель")
+        start_lm_btn.clicked.connect(self.start_lm_studio_bootstrap)
         form.addRow("Адрес LM Studio", self.lm_url_edit)
         form.addRow("Имя модели", self.lm_model_edit)
         form.addRow("Порог уверенности", self.threshold_spin)
         form.addRow("Интервал проверки, сек", self.interval_spin)
         form.addRow(self.autostart_check)
+        form.addRow(self.lm_autostart_check)
+        form.addRow(self.lm_autoselect_check)
         form.addRow(save_btn)
+        form.addRow(start_lm_btn)
         hint = QLabel(
             "Письма анализирует только локальная модель LM Studio. "
+            "При старте агент сам запускает LM Studio и загружает модель, "
+            "которая лучше всего подходит для сортировки почты на этом компьютере. "
             "Облачные сервисы ИИ не используются."
         )
         hint.setWordWrap(True)
@@ -264,6 +312,8 @@ class MainWindow(QMainWindow):
         self.threshold_spin.setValue(settings.confidence_threshold)
         self.interval_spin.setValue(settings.poll_interval_seconds)
         self.autostart_check.setChecked(self.controller.autostart.is_enabled())
+        self.lm_autostart_check.setChecked(settings.auto_start_lm_studio)
+        self.lm_autoselect_check.setChecked(settings.auto_select_lm_model)
 
     def _restart_timer(self) -> None:
         settings = self.controller.storage.load_settings()
@@ -366,6 +416,8 @@ class MainWindow(QMainWindow):
             confidence_threshold=float(self.threshold_spin.value()),
             poll_interval_seconds=int(self.interval_spin.value()),
             autostart=self.autostart_check.isChecked(),
+            auto_start_lm_studio=self.lm_autostart_check.isChecked(),
+            auto_select_lm_model=self.lm_autoselect_check.isChecked(),
         )
         self.controller.save_settings(settings)
         self._restart_timer()

@@ -86,4 +86,6 @@ class AppSettings:
     confidence_threshold: float = 0.7
     poll_interval_seconds: int = 120
     autostart: bool = False
+    auto_start_lm_studio: bool = True
+    auto_select_lm_model: bool = True
     extra: dict = field(default_factory=dict)

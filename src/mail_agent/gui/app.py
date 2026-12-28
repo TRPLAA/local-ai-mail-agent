@@ -10,6 +10,7 @@ from mail_agent.autostart import AutostartManager
 from mail_agent.classifier import Classifier
 from mail_agent.engine import MailEngine
 from mail_agent.llm.lmstudio import LmStudioClient
+from mail_agent.llm.lmstudio_runtime import LmStudioRuntime, LmStudioRuntimeError, RuntimeResult
 from mail_agent.models import Account, AppSettings
 from mail_agent.providers.imap_client import ImapMailProvider
 from mail_agent.rule_learning import RuleLearner
@@ -24,6 +25,8 @@ class AppController:
         self.autostart = AutostartManager()
         self.window = None
         self._busy = False
+        self._lm_busy = False
+        self.lm_runtime = LmStudioRuntime()
         self.reload_engine()
 
     def attach_window(self, window) -> None:
@@ -51,6 +54,29 @@ class AppController:
         self.storage.save_settings(settings)
         self.autostart.set_enabled(settings.autostart)
         self.reload_engine()
+
+    def ensure_lm_studio(self, progress=None) -> RuntimeResult:
+        if self._lm_busy:
+            return RuntimeResult(ok=False, message="LM Studio уже запускается")
+        self._lm_busy = True
+        report = progress or (lambda _text: None)
+        try:
+            settings = self.storage.load_settings()
+            result = self.lm_runtime.ensure_ready(settings, progress=report)
+            if result.model_key:
+                settings.lm_studio_model = result.model_key
+                self.storage.save_settings(settings)
+                self.reload_engine()
+            if result.choice_reason:
+                report(result.choice_reason)
+            report(result.message)
+            return result
+        except LmStudioRuntimeError as exc:
+            message = f"LM Studio: {exc}"
+            report(message)
+            return RuntimeResult(ok=False, message=message)
+        finally:
+            self._lm_busy = False
 
     def poll_mail(self) -> None:
         if self._busy:
@@ -114,6 +140,7 @@ def run_app() -> int:
     window = MainWindow(controller)
     controller.attach_window(window)
     window.show()
+    window.start_lm_studio_bootstrap()
     return app.exec()
 
 
