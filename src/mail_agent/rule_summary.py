@@ -10,7 +10,8 @@ from mail_agent.models import BUILTIN_ACTIONS, AppSettings, Rule
 
 SUMMARY_PROMPT = """
 Ты локальный помощник сортировки почты. Нельзя отправлять данные в облако.
-По текущим описаниям категорий и включённым правилам сортировки предложи улучшения.
+По текущим описаниям категорий, включённым и неактивным правилам сортировки предложи улучшения.
+Неактивные правила тоже учитывай: в них могут быть полезные условия, которые стоит перенести в категории или в новое правило.
 Верни только JSON:
 {
   "summary": "краткая сводка правил",
@@ -132,13 +133,14 @@ def _build_user_prompt(settings: AppSettings, rules: list[Rule]) -> str:
         f"- receipt: {settings.category_receipt}",
         f"- spam: {settings.category_spam}",
         f"- trash: {settings.category_trash}",
-        "Включённые правила:",
+        "Правила:",
     ]
     if not rules:
-        lines.append("- нет включённых правил")
+        lines.append("- правил нет")
     for rule in rules:
+        state = "включено" if rule.enabled else "неактивно"
         lines.append(
-            f"- {rule.name}: action={rule.action}; from={rule.match_from}; "
+            f"- [{state}] {rule.name}: action={rule.action}; from={rule.match_from}; "
             f"subject={rule.match_subject}; body={rule.match_body}"
         )
     return "\n".join(lines)

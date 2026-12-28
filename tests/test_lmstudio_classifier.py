@@ -28,6 +28,7 @@ class FakeLm:
         self.error = error
         self.calls = 0
         self.last_system_prompt = ""
+        self.last_user_prompt = ""
         self._lock = threading.Lock()
 
     def is_available(self) -> bool:
@@ -37,6 +38,7 @@ class FakeLm:
         with self._lock:
             self.calls += 1
             self.last_system_prompt = system_prompt
+            self.last_user_prompt = user_prompt
         if self.error:
             raise self.error
         return self.payload

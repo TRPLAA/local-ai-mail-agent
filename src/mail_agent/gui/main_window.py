@@ -435,8 +435,8 @@ class MainWindow(QMainWindow):
         category_form.addRow(save_categories_btn)
         self.summarize_rules_btn = QPushButton("Суммаризировать правила")
         self.summarize_rules_btn.setToolTip(
-            "Удаляет все неактивные правила, затем локальная модель проходит по оставшимся, "
-            "делает сводку и предлагает изменить категории или создать новое правило."
+            "Локальная модель проходит по всем правилам, включая неактивные, делает сводку "
+            "и предлагает изменить категории или создать новое правило. После анализа неактивные правила удаляются."
         )
         self.summarize_rules_btn.clicked.connect(self._summarize_rules)
         category_form.addRow(self.summarize_rules_btn)

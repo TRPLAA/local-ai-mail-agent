@@ -233,10 +233,14 @@ class AppController:
             return self._user_busy_label, pending
 
     def summarize_rules(self) -> RuleSummaryProposal:
-        deleted = self.storage.delete_disabled_rules()
         settings = self.storage.load_settings()
-        rules = self.storage.list_rules(enabled_only=True)
-        return self.rule_summarizer.summarize(settings, rules, deleted_inactive=deleted)
+        rules = self.storage.list_rules()
+        proposal = self.rule_summarizer.summarize(settings, rules)
+        deleted = self.storage.delete_disabled_rules()
+        proposal.deleted_inactive = deleted
+        if deleted:
+            proposal.notes.append(f"Удалено неактивных правил: {deleted}")
+        return proposal
 
     def apply_rule_summary(self, proposal: RuleSummaryProposal) -> None:
         settings = self.storage.load_settings()
