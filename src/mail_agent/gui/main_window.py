@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -28,9 +28,17 @@ from PySide6.QtWidgets import (
     QStyle,
 )
 
+from mail_agent.gui.icons import action_icon
 from mail_agent.models import Account, AppSettings, Rule
 from mail_agent.providers.presets import apply_preset
 from mail_agent.storage import new_account_id
+
+QUESTION_ACTIONS = (
+    ("Личное", "personal", "#2f6fed"),
+    ("Чек", "receipt", "#1f9d6a"),
+    ("Спам в корзину", "spam", "#d64545"),
+    ("Оставить", "skip", "#6b7280"),
+)
 
 
 class LmStudioBootstrapThread(QThread):
@@ -149,19 +157,42 @@ class MainWindow(QMainWindow):
         self.question_details = QTextEdit()
         self.question_details.setReadOnly(True)
         buttons = QHBoxLayout()
-        for text, action in (
-            ("Личное", "personal"),
-            ("Чек", "receipt"),
-            ("Спам в корзину", "spam"),
-            ("Оставить", "skip"),
-        ):
+        buttons.setSpacing(10)
+        self.question_action_buttons = []
+        for text, action, color in QUESTION_ACTIONS:
             btn = QPushButton(text)
+            btn.setObjectName(f"question-action-{action}")
+            btn.setIcon(action_icon(action))
+            btn.setIconSize(QSize(18, 18))
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(40)
+            btn.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background-color: {color};
+                    color: #ffffff;
+                    border: none;
+                    border-radius: 8px;
+                    padding: 8px 14px;
+                    font-weight: 600;
+                }}
+                QPushButton:hover {{
+                    background-color: {color};
+                    border: 1px solid #ffffff;
+                }}
+                QPushButton:pressed {{
+                    padding-top: 9px;
+                    padding-bottom: 7px;
+                }}
+                """
+            )
             btn.clicked.connect(lambda _=False, value=action: self._answer_question(value))
             buttons.addWidget(btn)
+            self.question_action_buttons.append(btn)
+        layout.addLayout(buttons)
         layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение:"))
         layout.addWidget(self.questions_list)
         layout.addWidget(self.question_details)
-        layout.addLayout(buttons)
         self.tabs.addTab(page, "Вопросы")
 
     def _build_rules_tab(self) -> None:
