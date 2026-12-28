@@ -1,0 +1,372 @@
+"""Главное окно приложения на русском языке."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QDoubleSpinBox,
+    QSystemTrayIcon,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+    QMenu,
+    QStyle,
+)
+
+from mail_agent.models import Account, AppSettings, Rule
+from mail_agent.providers.presets import apply_preset
+from mail_agent.storage import new_account_id
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, controller) -> None:
+        super().__init__()
+        self.controller = controller
+        self.setWindowTitle("Local AI Mail Agent")
+        self.resize(980, 680)
+        self.tabs = QTabWidget()
+        self.setCentralWidget(self.tabs)
+        self._build_status_tab()
+        self._build_accounts_tab()
+        self._build_questions_tab()
+        self._build_rules_tab()
+        self._build_settings_tab()
+        self._build_tray()
+        self.refresh_all()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.controller.poll_mail)
+        self._restart_timer()
+
+    def _build_status_tab(self) -> None:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.status_label = QLabel("Готово к работе")
+        self.status_label.setWordWrap(True)
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        poll_btn = QPushButton("Проверить почту сейчас")
+        poll_btn.clicked.connect(self.controller.poll_mail)
+        layout.addWidget(self.status_label)
+        layout.addWidget(poll_btn)
+        layout.addWidget(self.log_view)
+        self.tabs.addTab(page, "Состояние")
+
+    def _build_accounts_tab(self) -> None:
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        self.accounts_list = QListWidget()
+        form_box = QWidget()
+        form = QFormLayout(form_box)
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItem("Gmail", "gmail")
+        self.provider_combo.addItem("Яндекс", "yandex")
+        self.provider_combo.addItem("Другой IMAP", "custom")
+        self.email_edit = QLineEdit()
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.Password)
+        self.host_edit = QLineEdit()
+        self.personal_folder_edit = QLineEdit("Personal")
+        self.receipt_folder_edit = QLineEdit("Receipts")
+        self.trash_folder_edit = QLineEdit("Trash")
+        self.provider_combo.currentIndexChanged.connect(self._fill_preset_fields)
+        form.addRow("Провайдер", self.provider_combo)
+        form.addRow("Email", self.email_edit)
+        form.addRow("Пароль приложения", self.password_edit)
+        form.addRow("IMAP сервер", self.host_edit)
+        form.addRow("Папка личных", self.personal_folder_edit)
+        form.addRow("Папка чеков", self.receipt_folder_edit)
+        form.addRow("Корзина", self.trash_folder_edit)
+        add_btn = QPushButton("Сохранить аккаунт")
+        add_btn.clicked.connect(self._save_account)
+        del_btn = QPushButton("Удалить выбранный")
+        del_btn.clicked.connect(self._delete_account)
+        form.addRow(add_btn)
+        form.addRow(del_btn)
+        layout.addWidget(self.accounts_list, 1)
+        layout.addWidget(form_box, 1)
+        self.tabs.addTab(page, "Аккаунты")
+        self._fill_preset_fields()
+
+    def _build_questions_tab(self) -> None:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.questions_list = QListWidget()
+        self.questions_list.currentItemChanged.connect(self._show_question)
+        self.question_details = QTextEdit()
+        self.question_details.setReadOnly(True)
+        buttons = QHBoxLayout()
+        for text, action in (
+            ("Личное", "personal"),
+            ("Чек", "receipt"),
+            ("Спам в корзину", "spam"),
+            ("Оставить", "skip"),
+        ):
+            btn = QPushButton(text)
+            btn.clicked.connect(lambda _=False, value=action: self._answer_question(value))
+            buttons.addWidget(btn)
+        layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение:"))
+        layout.addWidget(self.questions_list)
+        layout.addWidget(self.question_details)
+        layout.addLayout(buttons)
+        self.tabs.addTab(page, "Вопросы")
+
+    def _build_rules_tab(self) -> None:
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        self.rules_list = QListWidget()
+        self.rules_list.currentItemChanged.connect(self._show_rule)
+        editor = QWidget()
+        form = QFormLayout(editor)
+        self.rule_name_edit = QLineEdit()
+        self.rule_action_combo = QComboBox()
+        self.rule_action_combo.addItems(["personal", "receipt", "spam", "skip"])
+        self.rule_from_edit = QLineEdit()
+        self.rule_subject_edit = QLineEdit()
+        self.rule_body_edit = QLineEdit()
+        self.rule_enabled = QCheckBox("Правило включено")
+        form.addRow("Название", self.rule_name_edit)
+        form.addRow("Действие", self.rule_action_combo)
+        form.addRow("Отправитель содержит", self.rule_from_edit)
+        form.addRow("Тема содержит", self.rule_subject_edit)
+        form.addRow("Текст содержит", self.rule_body_edit)
+        form.addRow(self.rule_enabled)
+        save_btn = QPushButton("Сохранить правило")
+        save_btn.clicked.connect(self._save_rule)
+        del_btn = QPushButton("Удалить правило")
+        del_btn.clicked.connect(self._delete_rule)
+        form.addRow(save_btn)
+        form.addRow(del_btn)
+        layout.addWidget(self.rules_list, 1)
+        layout.addWidget(editor, 1)
+        self.tabs.addTab(page, "Правила")
+
+    def _build_settings_tab(self) -> None:
+        page = QWidget()
+        form = QFormLayout(page)
+        self.lm_url_edit = QLineEdit()
+        self.lm_model_edit = QLineEdit()
+        self.threshold_spin = QDoubleSpinBox()
+        self.threshold_spin.setRange(0.1, 1.0)
+        self.threshold_spin.setSingleStep(0.05)
+        self.interval_spin = QSpinBox()
+        self.interval_spin.setRange(30, 3600)
+        self.autostart_check = QCheckBox("Запускать вместе с Windows")
+        save_btn = QPushButton("Сохранить настройки")
+        save_btn.clicked.connect(self._save_settings)
+        form.addRow("Адрес LM Studio", self.lm_url_edit)
+        form.addRow("Имя модели", self.lm_model_edit)
+        form.addRow("Порог уверенности", self.threshold_spin)
+        form.addRow("Интервал проверки, сек", self.interval_spin)
+        form.addRow(self.autostart_check)
+        form.addRow(save_btn)
+        hint = QLabel(
+            "Письма анализирует только локальная модель LM Studio. "
+            "Облачные сервисы ИИ не используются."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        self.tabs.addTab(page, "Настройки")
+
+    def _build_tray(self) -> None:
+        icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
+        self.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        menu = QMenu()
+        open_action = QAction("Открыть", self)
+        poll_action = QAction("Проверить почту", self)
+        quit_action = QAction("Выход", self)
+        open_action.triggered.connect(self.show_normal)
+        poll_action.triggered.connect(self.controller.poll_mail)
+        quit_action.triggered.connect(QApplication.instance().quit)
+        menu.addAction(open_action)
+        menu.addAction(poll_action)
+        menu.addAction(quit_action)
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip("Local AI Mail Agent")
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    def _tray_activated(self, reason) -> None:
+        if reason == QSystemTrayIcon.Trigger:
+            self.show_normal()
+
+    def show_normal(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event) -> None:
+        event.ignore()
+        self.hide()
+        self.tray.showMessage("Local AI Mail Agent", "Приложение продолжает работать в трее.")
+
+    def append_log(self, text: str) -> None:
+        self.log_view.append(text)
+
+    def set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+
+    def refresh_all(self) -> None:
+        self._refresh_accounts()
+        self._refresh_questions()
+        self._refresh_rules()
+        self._load_settings()
+
+    def _fill_preset_fields(self) -> None:
+        provider = self.provider_combo.currentData()
+        dummy = apply_preset(Account(id="", email="", provider="", imap_host=""), provider)
+        self.host_edit.setText(dummy.imap_host)
+        self.personal_folder_edit.setText(dummy.personal_folder)
+        self.receipt_folder_edit.setText(dummy.receipt_folder)
+        self.trash_folder_edit.setText(dummy.trash_folder)
+
+    def _refresh_accounts(self) -> None:
+        self.accounts_list.clear()
+        for account in self.controller.storage.list_accounts():
+            item = QListWidgetItem(f"{account.email} ({account.provider})")
+            item.setData(Qt.UserRole, account.id)
+            self.accounts_list.addItem(item)
+
+    def _refresh_questions(self) -> None:
+        self.questions_list.clear()
+        for question in self.controller.storage.list_pending_questions():
+            item = QListWidgetItem(f"{question.subject} — {question.sender}")
+            item.setData(Qt.UserRole, question.id)
+            self.questions_list.addItem(item)
+
+    def _refresh_rules(self) -> None:
+        self.rules_list.clear()
+        for rule in self.controller.storage.list_rules():
+            state = "вкл" if rule.enabled else "выкл"
+            item = QListWidgetItem(f"[{state}] {rule.name} → {rule.action}")
+            item.setData(Qt.UserRole, rule.id)
+            self.rules_list.addItem(item)
+
+    def _load_settings(self) -> None:
+        settings = self.controller.storage.load_settings()
+        self.lm_url_edit.setText(settings.lm_studio_url)
+        self.lm_model_edit.setText(settings.lm_studio_model)
+        self.threshold_spin.setValue(settings.confidence_threshold)
+        self.interval_spin.setValue(settings.poll_interval_seconds)
+        self.autostart_check.setChecked(self.controller.autostart.is_enabled())
+
+    def _restart_timer(self) -> None:
+        settings = self.controller.storage.load_settings()
+        self.timer.start(max(30, settings.poll_interval_seconds) * 1000)
+
+    def _save_account(self) -> None:
+        email = self.email_edit.text().strip()
+        password = self.password_edit.text()
+        if not email or not password:
+            QMessageBox.warning(self, "Аккаунт", "Укажите email и пароль приложения.")
+            return
+        provider_name = self.provider_combo.currentData()
+        account = apply_preset(
+            Account(id=new_account_id(), email=email, provider="", imap_host=self.host_edit.text().strip()),
+            provider_name,
+        )
+        if provider_name == "custom":
+            account.imap_host = self.host_edit.text().strip()
+        account.personal_folder = self.personal_folder_edit.text().strip() or account.personal_folder
+        account.receipt_folder = self.receipt_folder_edit.text().strip() or account.receipt_folder
+        account.trash_folder = self.trash_folder_edit.text().strip() or account.trash_folder
+        self.controller.save_account(account, password)
+        self.password_edit.clear()
+        self._refresh_accounts()
+        self.append_log(f"Сохранён аккаунт {email}")
+
+    def _delete_account(self) -> None:
+        item = self.accounts_list.currentItem()
+        if not item:
+            return
+        account_id = item.data(Qt.UserRole)
+        self.controller.delete_account(account_id)
+        self._refresh_accounts()
+
+    def _show_question(self, current: QListWidgetItem, _previous=None) -> None:
+        if not current:
+            self.question_details.clear()
+            return
+        question = self.controller.storage.get_question(current.data(Qt.UserRole))
+        if not question:
+            return
+        self.question_details.setPlainText(
+            f"От: {question.sender}\nТема: {question.subject}\n\n{question.snippet}\n\nПричина: {question.reason}"
+        )
+
+    def _answer_question(self, action: str) -> None:
+        item = self.questions_list.currentItem()
+        if not item:
+            QMessageBox.information(self, "Вопросы", "Выберите письмо.")
+            return
+        try:
+            self.controller.answer_question(item.data(Qt.UserRole), action)
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось применить решение", str(exc))
+            return
+        self.refresh_all()
+
+    def _show_rule(self, current: QListWidgetItem, _previous=None) -> None:
+        if not current:
+            return
+        rule = self.controller.storage.get_rule(current.data(Qt.UserRole))
+        if not rule:
+            return
+        self.rule_name_edit.setText(rule.name)
+        self.rule_action_combo.setCurrentText(rule.action)
+        self.rule_from_edit.setText(rule.match_from)
+        self.rule_subject_edit.setText(rule.match_subject)
+        self.rule_body_edit.setText(rule.match_body)
+        self.rule_enabled.setChecked(rule.enabled)
+
+    def _save_rule(self) -> None:
+        item = self.rules_list.currentItem()
+        rule_id = item.data(Qt.UserRole) if item else ""
+        rule = Rule(
+            id=rule_id,
+            name=self.rule_name_edit.text().strip() or "Новое правило",
+            action=self.rule_action_combo.currentText(),
+            enabled=self.rule_enabled.isChecked(),
+            match_from=self.rule_from_edit.text().strip(),
+            match_subject=self.rule_subject_edit.text().strip(),
+            match_body=self.rule_body_edit.text().strip(),
+        )
+        if not any([rule.match_from, rule.match_subject, rule.match_body]):
+            QMessageBox.warning(self, "Правило", "Укажите хотя бы одно условие.")
+            return
+        self.controller.storage.save_rule(rule)
+        self._refresh_rules()
+
+    def _delete_rule(self) -> None:
+        item = self.rules_list.currentItem()
+        if not item:
+            return
+        self.controller.storage.delete_rule(item.data(Qt.UserRole))
+        self._refresh_rules()
+
+    def _save_settings(self) -> None:
+        settings = AppSettings(
+            lm_studio_url=self.lm_url_edit.text().strip() or "http://127.0.0.1:1234/v1",
+            lm_studio_model=self.lm_model_edit.text().strip() or "local-model",
+            confidence_threshold=float(self.threshold_spin.value()),
+            poll_interval_seconds=int(self.interval_spin.value()),
+            autostart=self.autostart_check.isChecked(),
+        )
+        self.controller.save_settings(settings)
+        self._restart_timer()
+        QMessageBox.information(self, "Настройки", "Настройки сохранены.")
