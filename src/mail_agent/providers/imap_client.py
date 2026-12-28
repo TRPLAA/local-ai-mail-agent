@@ -1,0 +1,165 @@
+"""IMAP-клиент для Gmail, Яндекса и произвольных ящиков."""
+
+from __future__ import annotations
+
+import email
+import imaplib
+import re
+from email.header import decode_header, make_header
+from email.message import Message
+from typing import Callable, Optional
+
+from mail_agent.models import Account, EmailMessage
+from mail_agent.secrets_store import SecretStore
+
+
+def decode_mime(value: Optional[str]) -> str:
+    if not value:
+        return ""
+    try:
+        return str(make_header(decode_header(value)))
+    except Exception:
+        return value
+
+
+def extract_text(message: Message) -> str:
+    if message.is_multipart():
+        parts: list[str] = []
+        for part in message.walk():
+            content_type = part.get_content_type()
+            disposition = str(part.get("Content-Disposition") or "")
+            if content_type == "text/plain" and "attachment" not in disposition:
+                payload = part.get_payload(decode=True) or b""
+                charset = part.get_content_charset() or "utf-8"
+                parts.append(payload.decode(charset, errors="replace"))
+        if parts:
+            return "\n".join(parts)
+        for part in message.walk():
+            if part.get_content_type() == "text/html":
+                payload = part.get_payload(decode=True) or b""
+                charset = part.get_content_charset() or "utf-8"
+                html = payload.decode(charset, errors="replace")
+                return re.sub(r"<[^>]+>", " ", html)
+        return ""
+    payload = message.get_payload(decode=True) or b""
+    charset = message.get_content_charset() or "utf-8"
+    text = payload.decode(charset, errors="replace")
+    if message.get_content_type() == "text/html":
+        return re.sub(r"<[^>]+>", " ", text)
+    return text
+
+
+class ImapMailProvider:
+    def __init__(
+        self,
+        account: Account,
+        secret_store: SecretStore,
+        imap_factory: Optional[Callable[..., imaplib.IMAP4]] = None,
+    ) -> None:
+        self.account = account
+        self.secret_store = secret_store
+        self._imap_factory = imap_factory
+        self._client: Optional[imaplib.IMAP4] = None
+
+    def connect(self) -> None:
+        password = self.secret_store.get_password(self.account.id)
+        if not password:
+            raise RuntimeError(f"Нет сохранённого пароля для {self.account.email}")
+        if self._imap_factory:
+            client = self._imap_factory(self.account.imap_host, self.account.imap_port)
+        elif self.account.use_ssl:
+            client = imaplib.IMAP4_SSL(self.account.imap_host, self.account.imap_port)
+        else:
+            client = imaplib.IMAP4(self.account.imap_host, self.account.imap_port)
+        client.login(self.account.login_name(), password)
+        self._client = client
+
+    def close(self) -> None:
+        if not self._client:
+            return
+        try:
+            self._client.logout()
+        except Exception:
+            pass
+        self._client = None
+
+    @property
+    def client(self) -> imaplib.IMAP4:
+        if not self._client:
+            raise RuntimeError("IMAP-соединение не установлено")
+        return self._client
+
+    def list_unseen(self) -> list[EmailMessage]:
+        self.client.select(self.account.inbox_folder)
+        status, data = self.client.uid("SEARCH", None, "UNSEEN")
+        if status != "OK" or not data or not data[0]:
+            return []
+        messages: list[EmailMessage] = []
+        for raw_uid in data[0].split():
+            uid = raw_uid.decode() if isinstance(raw_uid, bytes) else str(raw_uid)
+            parsed = self._fetch_uid(uid)
+            if parsed:
+                messages.append(parsed)
+        return messages
+
+    def ensure_folder(self, folder: str) -> None:
+        status, _ = self.client.select(folder)
+        if status == "OK":
+            self.client.select(self.account.inbox_folder)
+            return
+        self.client.create(folder)
+        self.client.select(self.account.inbox_folder)
+
+    def copy_to_folder(self, uid: str, folder: str) -> None:
+        self.ensure_folder(folder)
+        self.client.select(self.account.inbox_folder)
+        status, _ = self.client.uid("COPY", uid, folder)
+        if status != "OK":
+            raise RuntimeError(f"Не удалось скопировать письмо {uid} в {folder}")
+
+    def move_to_folder(self, uid: str, folder: str) -> None:
+        self.ensure_folder(folder)
+        self.client.select(self.account.inbox_folder)
+        try:
+            status, _ = self.client.uid("MOVE", uid, folder)
+            if status == "OK":
+                return
+        except Exception:
+            pass
+        self.copy_to_folder(uid, folder)
+        self.client.select(self.account.inbox_folder)
+        self.client.uid("STORE", uid, "+FLAGS", r"(\Deleted)")
+        self.client.expunge()
+
+    def add_flag(self, uid: str, flag: str) -> None:
+        self.client.select(self.account.inbox_folder)
+        self.client.uid("STORE", uid, "+FLAGS", f"({flag})")
+
+    def mark_seen(self, uid: str) -> None:
+        self.add_flag(uid, r"\Seen")
+
+    def _fetch_uid(self, uid: str) -> Optional[EmailMessage]:
+        status, data = self.client.uid("FETCH", uid, "(RFC822)")
+        if status != "OK" or not data:
+            return None
+        raw = None
+        for item in data:
+            if isinstance(item, tuple) and len(item) >= 2:
+                raw = item[1]
+                break
+        if not raw:
+            return None
+        parsed = email.message_from_bytes(raw)
+        body = extract_text(parsed).strip()
+        snippet = " ".join(body.split())[:400]
+        return EmailMessage(
+            account_id=self.account.id,
+            uid=uid,
+            message_id=decode_mime(parsed.get("Message-ID")) or f"{self.account.id}:{uid}",
+            folder=self.account.inbox_folder,
+            sender=decode_mime(parsed.get("From")),
+            subject=decode_mime(parsed.get("Subject")) or "(без темы)",
+            snippet=snippet,
+            body=body,
+            date=parsed.get("Date") or "",
+        )
