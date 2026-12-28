@@ -1,0 +1,136 @@
+"""Запуск GUI, фоновая проверка почты и smoke-тест."""
+
+from __future__ import annotations
+
+import os
+import sys
+from typing import Optional
+
+from mail_agent.autostart import AutostartManager
+from mail_agent.classifier import Classifier
+from mail_agent.engine import MailEngine
+from mail_agent.llm.lmstudio import LmStudioClient
+from mail_agent.models import Account, AppSettings
+from mail_agent.providers.imap_client import ImapMailProvider
+from mail_agent.rule_learning import RuleLearner
+from mail_agent.secrets_store import SecretStore
+from mail_agent.storage import Storage
+
+
+class AppController:
+    def __init__(self, storage: Optional[Storage] = None) -> None:
+        self.storage = storage or Storage()
+        self.secrets = SecretStore()
+        self.autostart = AutostartManager()
+        self.window = None
+        self._busy = False
+        self.reload_engine()
+
+    def attach_window(self, window) -> None:
+        self.window = window
+
+    def reload_engine(self) -> None:
+        settings = self.storage.load_settings()
+        client = LmStudioClient(settings.lm_studio_url, settings.lm_studio_model)
+        classifier = Classifier(client, settings.confidence_threshold)
+        self.engine = MailEngine(
+            self.storage,
+            classifier,
+            learner=RuleLearner(client),
+        )
+
+    def save_account(self, account: Account, password: str) -> None:
+        self.storage.upsert_account(account)
+        self.secrets.save_password(account.id, password)
+
+    def delete_account(self, account_id: str) -> None:
+        self.storage.delete_account(account_id)
+        self.secrets.delete_password(account_id)
+
+    def save_settings(self, settings: AppSettings) -> None:
+        self.storage.save_settings(settings)
+        self.autostart.set_enabled(settings.autostart)
+        self.reload_engine()
+
+    def poll_mail(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            self.reload_engine()
+            online = self.engine.classifier.client.is_available()
+            accounts = [account for account in self.storage.list_accounts() if account.enabled]
+            if not accounts:
+                self._status("Добавьте хотя бы один почтовый аккаунт.")
+                return
+            asked = 0
+            processed = 0
+            errors: list[str] = []
+            for account in accounts:
+                provider = ImapMailProvider(account, self.secrets)
+                try:
+                    report = self.engine.process_account(account, provider)
+                except Exception as exc:
+                    errors.append(f"{account.email}: {exc}")
+                    continue
+                asked += report.asked
+                processed += report.processed
+                errors.extend(report.errors)
+            lm_text = "LM Studio доступен" if online else "LM Studio недоступен — спорные письма ждут вашего решения"
+            status = f"{lm_text}. Обработано: {processed}. Вопросов: {asked}."
+            if errors:
+                status += " Ошибки: " + "; ".join(errors)
+            self._status(status)
+            if self.window:
+                self.window.refresh_all()
+        finally:
+            self._busy = False
+
+    def answer_question(self, question_id: str, action: str) -> None:
+        question = self.storage.get_question(question_id)
+        if not question:
+            raise ValueError("Вопрос не найден")
+        account = self.storage.get_account(question.account_id)
+        if not account:
+            raise ValueError("Аккаунт не найден")
+        provider = ImapMailProvider(account, self.secrets)
+        self.engine.answer_question(question_id, action, provider)
+        self._status("Решение сохранено. Проверьте предложенное правило на вкладке «Правила».")
+
+    def _status(self, text: str) -> None:
+        if self.window:
+            self.window.set_status(text)
+            self.window.append_log(text)
+
+
+def run_app() -> int:
+    from PySide6.QtWidgets import QApplication
+
+    from mail_agent.gui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    controller = AppController()
+    window = MainWindow(controller)
+    controller.attach_window(window)
+    window.show()
+    return app.exec()
+
+
+def smoke_start() -> int:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from mail_agent.gui.main_window import MainWindow
+    from mail_agent.paths import user_data_dir
+
+    user_data_dir()
+    app = QApplication.instance() or QApplication(["mail-agent-smoke"])
+    controller = AppController()
+    window = MainWindow(controller)
+    controller.attach_window(window)
+    window.show()
+    app.processEvents()
+    window.hide()
+    window.tray.hide()
+    return 0
