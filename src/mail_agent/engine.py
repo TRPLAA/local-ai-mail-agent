@@ -92,7 +92,17 @@ class MailEngine:
                     report.skipped += 1
                     continue
                 unsorted_uids.append(uid)
+            found = len(unsorted_uids)
+            limit = max(1, int(self.storage.load_settings().mail_load_limit or 250))
+            if found > limit:
+                unsorted_uids = unsorted_uids[-limit:]
             progress(f"Загружаю письма {account.email}: 0 из {len(unsorted_uids)}")
+            if found > len(unsorted_uids):
+                self._emit(
+                    report,
+                    on_event,
+                    f"Неотсортированных: {found}, загружаю {len(unsorted_uids)}",
+                )
 
             def _fetch_progress(done: int, total: int) -> None:
                 progress(f"Загружаю письма {account.email}: {done} из {total}")
@@ -100,6 +110,8 @@ class MailEngine:
             messages = (
                 provider.fetch_messages(unsorted_uids, progress=_fetch_progress) if unsorted_uids else []
             )
+            if found > len(unsorted_uids):
+                return messages
         else:
             loaded = provider.list_recent() if hasattr(provider, "list_recent") else provider.list_unseen()
             messages = []
@@ -108,6 +120,12 @@ class MailEngine:
                     report.skipped += 1
                     continue
                 messages.append(message)
+            found = len(messages)
+            limit = max(1, int(self.storage.load_settings().mail_load_limit or 250))
+            if found > limit:
+                messages = messages[-limit:]
+                self._emit(report, on_event, f"Неотсортированных: {found}, загружаю {len(messages)}")
+                return messages
         self._emit(report, on_event, f"Неотсортированных: {len(messages)}")
         return messages
 

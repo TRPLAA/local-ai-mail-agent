@@ -1,6 +1,6 @@
 from mail_agent.classifier import Classifier
 from mail_agent.engine import MailEngine
-from mail_agent.models import Account, EmailMessage, Rule
+from mail_agent.models import Account, AppSettings, EmailMessage, Rule
 from mail_agent.providers.presets import apply_preset
 from mail_agent.rule_learning import RuleLearner
 from mail_agent.rules import find_matching_rule
@@ -228,6 +228,29 @@ def test_all_unsorted_inbox_mail_is_loaded_beyond_forty(tmp_path):
     assert any(text.startswith("Загружаю письма user@yandex.ru:") for text in progress)
     assert any(text.startswith("Разбираю 1 из 44:") for text in progress)
     assert storage.is_processed(account.id, "45")
+    storage.close()
+
+
+def test_mail_load_limit_takes_newest_unsorted_messages(tmp_path):
+    storage = Storage(tmp_path / "db.sqlite3")
+    account = _account()
+    storage.upsert_account(account)
+    storage.save_settings(AppSettings(mail_load_limit=10))
+    provider = FakeMailProvider(account)
+    for index in range(1, 26):
+        provider.add_message(_message(uid=str(index), subject=f"Письмо {index}"))
+    engine = MailEngine(
+        storage,
+        Classifier(FakeLm(payload={"action": "receipt", "confidence": 0.96, "reason": "чек"})),
+    )
+
+    report = engine.process_account(account, provider)
+
+    assert report.processed == 10
+    assert storage.is_processed(account.id, "25")
+    assert storage.is_processed(account.id, "16")
+    assert not storage.is_processed(account.id, "15")
+    assert any(event == "Неотсортированных: 25, загружаю 10" for event in report.events)
     storage.close()
 
 

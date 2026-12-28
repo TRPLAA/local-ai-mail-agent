@@ -200,3 +200,22 @@ def test_quit_on_close_checkbox_is_saved(tmp_path, monkeypatch):
     assert controller.storage.load_settings().quit_on_window_close is True
     window.tray.hide()
     window.hide()
+
+
+def test_mail_load_limit_defaults_to_250_and_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-load-limit"])
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.information",
+        lambda *args, **kwargs: None,
+    )
+    controller = AppController()
+    window = MainWindow(controller)
+    assert window.mail_limit_spin.value() == 250
+    window.mail_limit_spin.setValue(120)
+    window._save_settings()
+    app.processEvents()
+    assert controller.storage.load_settings().mail_load_limit == 120
+    window.tray.hide()
+    window.hide()

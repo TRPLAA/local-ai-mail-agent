@@ -302,6 +302,9 @@ class MainWindow(QMainWindow):
         self.threshold_spin.setSingleStep(0.05)
         self.interval_spin = QSpinBox()
         self.interval_spin.setRange(30, 3600)
+        self.mail_limit_spin = QSpinBox()
+        self.mail_limit_spin.setRange(1, 10000)
+        self.mail_limit_spin.setValue(250)
         self.autostart_check = QCheckBox("Запускать вместе с Windows")
         self.lm_autostart_check = QCheckBox("Запускать LM Studio при старте агента")
         self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
@@ -314,6 +317,7 @@ class MainWindow(QMainWindow):
         form.addRow("Имя модели", self.lm_model_edit)
         form.addRow("Порог уверенности", self.threshold_spin)
         form.addRow("Интервал проверки, сек", self.interval_spin)
+        form.addRow("Лимит загрузки писем", self.mail_limit_spin)
         form.addRow(self.autostart_check)
         form.addRow(self.lm_autostart_check)
         form.addRow(self.lm_autoselect_check)
@@ -434,6 +438,7 @@ class MainWindow(QMainWindow):
         self.lm_model_edit.setText(settings.lm_studio_model)
         self.threshold_spin.setValue(settings.confidence_threshold)
         self.interval_spin.setValue(settings.poll_interval_seconds)
+        self.mail_limit_spin.setValue(settings.mail_load_limit)
         self.autostart_check.setChecked(self.controller.autostart.is_enabled())
         self.lm_autostart_check.setChecked(settings.auto_start_lm_studio)
         self.lm_autoselect_check.setChecked(settings.auto_select_lm_model)
@@ -552,6 +557,7 @@ class MainWindow(QMainWindow):
             lm_studio_model=self.lm_model_edit.text().strip() or "local-model",
             confidence_threshold=float(self.threshold_spin.value()),
             poll_interval_seconds=int(self.interval_spin.value()),
+            mail_load_limit=int(self.mail_limit_spin.value()),
             autostart=self.autostart_check.isChecked(),
             auto_start_lm_studio=self.lm_autostart_check.isChecked(),
             auto_select_lm_model=self.lm_autoselect_check.isChecked(),
