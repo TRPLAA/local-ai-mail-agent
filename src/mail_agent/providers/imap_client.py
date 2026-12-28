@@ -67,7 +67,7 @@ class ImapMailProvider:
         self.secret_store = secret_store
         self._imap_factory = imap_factory
         self._client: Optional[imaplib.IMAP4] = None
-        self.recent_limit = 40
+        self.fetch_batch_size = 25
 
     def connect(self) -> None:
         password = self.secret_store.get_password(self.account.id)
@@ -101,20 +101,32 @@ class ImapMailProvider:
         return self.list_recent()
 
     def list_recent(self) -> list[EmailMessage]:
+        return self.fetch_messages(self.list_inbox_uids())
+
+    def list_inbox_uids(self) -> list[str]:
         self.client.select(self.account.inbox_folder)
         status, data = self.client.uid("SEARCH", None, "ALL")
-        if status != "OK" or not data or not data[0]:
+        if status != "OK" or not data:
             return []
-        uids = [
-            raw.decode() if isinstance(raw, bytes) else str(raw)
-            for raw in data[0].split()
-            if raw
-        ]
+        uids: list[str] = []
+        for blob in data:
+            if not blob:
+                continue
+            parts = blob.split() if isinstance(blob, (bytes, bytearray)) else str(blob).split()
+            for raw in parts:
+                uid = raw.decode() if isinstance(raw, bytes) else str(raw)
+                if uid.isdigit():
+                    uids.append(uid)
+        return uids
+
+    def fetch_messages(self, uids: list[str]) -> list[EmailMessage]:
         messages: list[EmailMessage] = []
-        for uid in uids[-self.recent_limit :]:
-            parsed = self._fetch_uid(uid)
-            if parsed:
-                messages.append(parsed)
+        for index in range(0, len(uids), self.fetch_batch_size):
+            batch = uids[index : index + self.fetch_batch_size]
+            fetched = self._fetch_batch(batch)
+            if len(fetched) != len(batch):
+                fetched = [parsed for uid in batch if (parsed := self._fetch_uid(uid))]
+            messages.extend(fetched)
         return messages
 
     def ensure_folder(self, folder: str) -> None:
@@ -153,16 +165,39 @@ class ImapMailProvider:
     def mark_seen(self, uid: str) -> None:
         self.add_flag(uid, r"\Seen")
 
+    def _fetch_batch(self, uids: list[str]) -> list[EmailMessage]:
+        if not uids:
+            return []
+        status, data = self.client.uid("FETCH", ",".join(uids), "(UID BODY.PEEK[])")
+        if status != "OK" or not data:
+            return []
+        return self._messages_from_fetch(data)
+
     def _fetch_uid(self, uid: str) -> Optional[EmailMessage]:
-        status, data = self.client.uid("FETCH", uid, "(BODY.PEEK[])")
+        status, data = self.client.uid("FETCH", uid, "(UID BODY.PEEK[])")
         if status != "OK" or not data:
             return None
-        raw = None
+        messages = self._messages_from_fetch(data, fallback_uid=uid)
+        return messages[0] if messages else None
+
+    def _messages_from_fetch(self, data, fallback_uid: str = "") -> list[EmailMessage]:
+        messages: list[EmailMessage] = []
         for item in data:
-            if isinstance(item, tuple) and len(item) >= 2:
-                raw = item[1]
-                break
-        if not raw:
+            if not isinstance(item, tuple) or len(item) < 2 or not item[1]:
+                continue
+            uid = self._uid_from_meta(item[0]) or fallback_uid
+            parsed = self._parse_raw(uid, item[1])
+            if parsed:
+                messages.append(parsed)
+        return messages
+
+    def _uid_from_meta(self, meta) -> str:
+        text = meta.decode(errors="replace") if isinstance(meta, (bytes, bytearray)) else str(meta)
+        match = re.search(r"UID (\d+)", text)
+        return match.group(1) if match else ""
+
+    def _parse_raw(self, uid: str, raw: bytes) -> Optional[EmailMessage]:
+        if not uid or not raw:
             return None
         parsed = email.message_from_bytes(raw)
         body = extract_text(parsed).strip()

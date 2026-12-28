@@ -122,22 +122,27 @@ class AppController:
                 report_progress(f"Проверяю {account.email}...")
                 provider = ImapMailProvider(account, self.secrets)
                 try:
-                    report = self.engine.process_account(account, provider, on_event=report_log)
+                    report = self.engine.process_account(
+                        account,
+                        provider,
+                        on_event=report_log,
+                        progress=report_progress,
+                    )
                 except Exception as exc:
                     errors.append(f"{account.email}: {exc}")
                     continue
                 asked += report.asked
                 processed += report.processed
                 errors.extend(report.errors)
-            lm_text = "LM Studio доступен" if online else "LM Studio недоступен — спорные письма ждут вашего решения"
+            lm_text = "LM Studio доступен" if online else "LM Studio недоступен"
             status = f"{lm_text}. Обработано: {processed}. Вопросов: {asked}."
             if errors:
                 status += " Ошибки: " + "; ".join(errors)
                 short = f"Ошибка, обработано {processed}"
             elif processed == 0 and asked == 0:
-                short = "Новых писем нет"
+                short = "Неотсортированных нет"
             else:
-                short = f"Готово: {processed} писем, вопросов {asked}"
+                short = f"Готово: {processed}, вопросов {asked}"
             return PollResult(
                 status=status,
                 short_status=short,
