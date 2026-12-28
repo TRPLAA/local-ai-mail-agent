@@ -1,5 +1,7 @@
 from mail_agent.models import Account
-from mail_agent.providers.imap_client import ImapMailProvider
+from email.message import EmailMessage as MimeMessage
+
+from mail_agent.providers.imap_client import ImapMailProvider, html_to_text
 from mail_agent.providers.presets import apply_preset
 from mail_agent.secrets_store import MemorySecretBackend, SecretStore
 from mail_agent.storage import Storage
@@ -57,6 +59,26 @@ def test_imap_provider_reads_unseen_with_mock_connection(tmp_path):
     assert fake.logged_in is False
     assert fake.username == "user@gmail.com"
     assert fake.password == "gmail-app-password"
+    assert fake.last_fetch[-1] == "(BODY.PEEK[])"
     assert len(messages) == 1
     assert messages[0].subject == "Your receipt"
     assert "payment" in messages[0].snippet.lower()
+
+
+def test_html_newsletter_drops_style_blocks():
+    html = (
+        "<html><head><style>body { margin: 0 !important; }</style></head>"
+        "<body><p>A look back at a year of API engineering.</p></body></html>"
+    )
+    text = html_to_text(html)
+    assert "margin" not in text
+    assert "API engineering" in text
+
+    message = MimeMessage()
+    message["Subject"] = "Issue"
+    message.set_content(html, subtype="html")
+    from mail_agent.providers.imap_client import extract_text
+
+    extracted = extract_text(message)
+    assert "API engineering" in extracted
+    assert "margin" not in extracted

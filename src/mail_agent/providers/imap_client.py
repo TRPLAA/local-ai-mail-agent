@@ -22,6 +22,14 @@ def decode_mime(value: Optional[str]) -> str:
         return value
 
 
+def html_to_text(html: str) -> str:
+    without_hidden = re.sub(r"(?is)<(script|style|head).*?>.*?</\1>", " ", html)
+    with_breaks = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", without_hidden)
+    text = re.sub(r"(?is)<[^>]+>", " ", with_breaks)
+    text = re.sub(r"&nbsp;|&#160;", " ", text, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]+\n", "\n", re.sub(r"[ \t]{2,}", " ", text)).strip()
+
+
 def extract_text(message: Message) -> str:
     if message.is_multipart():
         parts: list[str] = []
@@ -33,20 +41,19 @@ def extract_text(message: Message) -> str:
                 charset = part.get_content_charset() or "utf-8"
                 parts.append(payload.decode(charset, errors="replace"))
         if parts:
-            return "\n".join(parts)
+            return "\n".join(parts).strip()
         for part in message.walk():
             if part.get_content_type() == "text/html":
                 payload = part.get_payload(decode=True) or b""
                 charset = part.get_content_charset() or "utf-8"
-                html = payload.decode(charset, errors="replace")
-                return re.sub(r"<[^>]+>", " ", html)
+                return html_to_text(payload.decode(charset, errors="replace"))
         return ""
     payload = message.get_payload(decode=True) or b""
     charset = message.get_content_charset() or "utf-8"
     text = payload.decode(charset, errors="replace")
     if message.get_content_type() == "text/html":
-        return re.sub(r"<[^>]+>", " ", text)
-    return text
+        return html_to_text(text)
+    return text.strip()
 
 
 class ImapMailProvider:
@@ -60,6 +67,7 @@ class ImapMailProvider:
         self.secret_store = secret_store
         self._imap_factory = imap_factory
         self._client: Optional[imaplib.IMAP4] = None
+        self.recent_limit = 40
 
     def connect(self) -> None:
         password = self.secret_store.get_password(self.account.id)
@@ -90,13 +98,20 @@ class ImapMailProvider:
         return self._client
 
     def list_unseen(self) -> list[EmailMessage]:
+        return self.list_recent()
+
+    def list_recent(self) -> list[EmailMessage]:
         self.client.select(self.account.inbox_folder)
-        status, data = self.client.uid("SEARCH", None, "UNSEEN")
+        status, data = self.client.uid("SEARCH", None, "ALL")
         if status != "OK" or not data or not data[0]:
             return []
+        uids = [
+            raw.decode() if isinstance(raw, bytes) else str(raw)
+            for raw in data[0].split()
+            if raw
+        ]
         messages: list[EmailMessage] = []
-        for raw_uid in data[0].split():
-            uid = raw_uid.decode() if isinstance(raw_uid, bytes) else str(raw_uid)
+        for uid in uids[-self.recent_limit :]:
             parsed = self._fetch_uid(uid)
             if parsed:
                 messages.append(parsed)
@@ -139,7 +154,7 @@ class ImapMailProvider:
         self.add_flag(uid, r"\Seen")
 
     def _fetch_uid(self, uid: str) -> Optional[EmailMessage]:
-        status, data = self.client.uid("FETCH", uid, "(RFC822)")
+        status, data = self.client.uid("FETCH", uid, "(BODY.PEEK[])")
         if status != "OK" or not data:
             return None
         raw = None

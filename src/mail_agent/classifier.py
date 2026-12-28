@@ -44,7 +44,7 @@ class Classifier:
             f"From: {message.sender}\n"
             f"Subject: {message.subject}\n"
             f"Snippet: {message.snippet}\n"
-            f"Body: {message.body[:2000]}"
+            f"Body: {' '.join(message.body.split())[:800]}"
         )
         try:
             payload = self.client.chat_json(SYSTEM_PROMPT, prompt)
