@@ -210,6 +210,55 @@ class LmStudioRuntime:
                     models.append(model)
         return models
 
+    def unload_model(self, model_key: str = "") -> RuntimeResult:
+        try:
+            lms = self._resolve_lms()
+        except LmStudioRuntimeError as exc:
+            return RuntimeResult(ok=False, message=str(exc), model_key=model_key)
+
+        if not self._daemon_running() and not self._lm_studio_running():
+            return RuntimeResult(ok=True, message="LM Studio не запущен, выгружать нечего", model_key=model_key)
+
+        loaded = self.loaded_model_keys()
+        if not loaded:
+            return RuntimeResult(ok=True, message="В памяти нет загруженной модели", model_key=model_key)
+
+        target = (model_key or "").strip()
+        if target and not is_placeholder_model(target):
+            if not _any_loaded_matches(loaded, target):
+                return RuntimeResult(
+                    ok=True,
+                    message=f"Модель {target} уже не загружена",
+                    model_key=target,
+                )
+            result = self.runner.run([str(lms), "unload", target], timeout=45.0)
+            if result.returncode != 0:
+                result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
+        else:
+            result = self.runner.run([str(lms), "unload", "--all"], timeout=45.0)
+
+        if result.returncode != 0:
+            details = (result.stderr or result.stdout).strip()
+            return RuntimeResult(
+                ok=False,
+                message="Не удалось выгрузить модель из памяти"
+                + (f": {details}" if details else ""),
+                model_key=target,
+            )
+
+        remaining = self.loaded_model_keys()
+        if target and _any_loaded_matches(remaining, target):
+            return RuntimeResult(
+                ok=False,
+                message=f"Модель {target} всё ещё загружена",
+                model_key=target,
+            )
+        return RuntimeResult(
+            ok=True,
+            message=f"Модель выгружена из памяти: {target or 'все локальные модели'}",
+            model_key=target,
+        )
+
     def loaded_model_keys(self) -> list[str]:
         lms = self._resolve_lms()
         result = self.runner.run([str(lms), "ps", "--json"], timeout=20.0)
