@@ -51,11 +51,11 @@ class LmStudioClient:
         data = payload.get("data") or []
         return [item.get("id", "") for item in data if item.get("id")]
 
-    def chat_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+    def chat_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 160) -> dict[str, Any]:
         body = {
             "model": self.model,
             "temperature": 0.1,
-            "max_tokens": 160,
+            "max_tokens": max_tokens,
             "reasoning_effort": "none",
             "messages": [
                 {"role": "system", "content": system_prompt},

@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -93,20 +95,44 @@ class MailPollThread(QThread):
 
 
 class QuestionAnswerThread(QThread):
+    log_line = Signal(str)
+    queue_changed = Signal()
     finished_with_result = Signal(object)
 
-    def __init__(self, controller, question_ids: list[str], action: str) -> None:
+    def __init__(self, controller) -> None:
         super().__init__()
         self.controller = controller
-        self.question_ids = question_ids
-        self.action = action
+
+    def run(self) -> None:
+        errors: list[str] = []
+        while True:
+            item = self.controller.pop_user_action()
+            self.queue_changed.emit()
+            if not item:
+                break
+            try:
+                message = self.controller.answer_questions(item["ids"], item["action"])
+                self.log_line.emit(f"{item['title']}: {message}")
+            except Exception as exc:
+                errors.append(str(exc))
+                self.log_line.emit(f"{item['title']}: ошибка — {exc}")
+            self.queue_changed.emit()
+        self.finished_with_result.emit({"ok": not errors, "error": "; ".join(errors)})
+
+
+class RuleSummaryThread(QThread):
+    finished_with_result = Signal(object)
+
+    def __init__(self, controller) -> None:
+        super().__init__()
+        self.controller = controller
 
     def run(self) -> None:
         try:
-            self.controller.answer_questions(self.question_ids, self.action)
-            self.finished_with_result.emit({"ok": True, "error": ""})
+            proposal = self.controller.summarize_rules()
+            self.finished_with_result.emit(proposal)
         except Exception as exc:
-            self.finished_with_result.emit({"ok": False, "error": str(exc)})
+            self.finished_with_result.emit(exc)
 
 
 class MainWindow(QMainWindow):
@@ -129,6 +155,7 @@ class MainWindow(QMainWindow):
         self._lm_thread = None
         self._mail_thread = None
         self._answer_thread = None
+        self._summary_thread = None
         self._startup_poll_pending = False
         self._restart_timer()
 
@@ -169,6 +196,8 @@ class MainWindow(QMainWindow):
         self.start_mail_poll()
 
     def start_mail_poll(self) -> None:
+        if getattr(self, "_shutdown_done", False) or self.controller._shutting_down:
+            return
         if self._mail_thread and self._mail_thread.isRunning():
             return
         self.poll_btn.setEnabled(False)
@@ -345,7 +374,23 @@ class MainWindow(QMainWindow):
         layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение. Можно выбрать несколько: Ctrl или Shift."))
         layout.addWidget(self.questions_list)
         layout.addWidget(self.question_details)
+        self.user_queue_status = QLabel("Очередь действий пуста, работа не идёт")
+        self.user_queue_status.setWordWrap(True)
+        self.user_queue_status.setToolTip(
+            "Показывает, выполняется ли сейчас решение пользователя и что ещё стоит в очереди."
+        )
+        self.user_queue_list = QListWidget()
+        self.user_queue_list.setToolTip("Очередь ваших действий. Верхняя строка выполняется или ждёт следующей.")
+        self.user_action_log = QTextEdit()
+        self.user_action_log.setReadOnly(True)
+        self.user_action_log.setToolTip("Журнал только ваших действий. Действия модели пишутся на вкладке «Состояние».")
+        layout.addWidget(self.user_queue_status)
+        layout.addWidget(QLabel("Очередь действий пользователя"))
+        layout.addWidget(self.user_queue_list)
+        layout.addWidget(QLabel("Лог действий пользователя"))
+        layout.addWidget(self.user_action_log)
         self.tabs.addTab(page, "Вопросы")
+        self._refresh_user_queue()
 
     def _build_rules_tab(self) -> None:
         page = QWidget()
@@ -388,6 +433,13 @@ class MainWindow(QMainWindow):
         )
         save_categories_btn.clicked.connect(self._save_category_rules)
         category_form.addRow(save_categories_btn)
+        self.summarize_rules_btn = QPushButton("Суммаризировать правила")
+        self.summarize_rules_btn.setToolTip(
+            "Удаляет все неактивные правила, затем локальная модель проходит по оставшимся, "
+            "делает сводку и предлагает изменить категории или создать новое правило."
+        )
+        self.summarize_rules_btn.clicked.connect(self._summarize_rules)
+        category_form.addRow(self.summarize_rules_btn)
         layout.addWidget(category_box)
 
         rules_row = QHBoxLayout()
@@ -470,7 +522,7 @@ class MainWindow(QMainWindow):
         self.mail_limit_spin.setValue(250)
         self.parallel_workers_spin = QSpinBox()
         self.parallel_workers_spin.setRange(1, 16)
-        self.parallel_workers_spin.setValue(4)
+        self.parallel_workers_spin.setValue(2)
         self.autostart_check = QCheckBox("Запускать вместе с Windows")
         self.lm_autostart_check = QCheckBox("Запускать LM Studio при старте агента")
         self.lm_autoselect_check = QCheckBox("Автоматически выбирать оптимальную модель")
@@ -610,17 +662,24 @@ class MainWindow(QMainWindow):
         if getattr(self, "_shutdown_done", False):
             return
         self._shutdown_done = True
+        self.timer.stop()
+        self.controller.begin_shutdown()
         if self._lm_thread and self._lm_thread.isRunning():
-            self._lm_thread.wait(8000)
+            self._lm_thread.wait(180000)
         if self._mail_thread and self._mail_thread.isRunning():
-            self._mail_thread.wait(8000)
+            self._mail_thread.wait(180000)
         if self._answer_thread and self._answer_thread.isRunning():
-            self._answer_thread.wait(8000)
+            self._answer_thread.wait(180000)
+        if self._summary_thread and self._summary_thread.isRunning():
+            self._summary_thread.wait(180000)
         self.controller.unload_lm_model()
         self.tray.hide()
 
     def append_log(self, text: str) -> None:
         self.log_view.append(text)
+
+    def append_user_log(self, text: str) -> None:
+        self.user_action_log.append(text)
 
     def set_status(self, text: str) -> None:
         self.status_label.setText(text)
@@ -629,6 +688,7 @@ class MainWindow(QMainWindow):
         self._refresh_accounts()
         self._refresh_questions()
         self._refresh_rules()
+        self._refresh_user_queue()
         self._load_settings()
 
     def _fill_preset_fields(self) -> None:
@@ -751,26 +811,47 @@ class MainWindow(QMainWindow):
         if not items:
             QMessageBox.information(self, "Вопросы", "Выберите одно или несколько писем.")
             return
-        if self._answer_thread and self._answer_thread.isRunning():
-            QMessageBox.information(self, "Вопросы", "Предыдущее решение ещё применяется.")
-            return
         question_ids = [item.data(Qt.UserRole) for item in items]
-        self._set_question_buttons_enabled(False)
-        self.set_status(f"Применяю решение к {len(question_ids)} письмам")
-        self.append_log(f"Применяю решение пользователя к {len(question_ids)} письмам")
-        self._answer_thread = QuestionAnswerThread(self.controller, question_ids, action)
+        title = f"{ACTION_TITLES.get(action, action)} для {len(question_ids)} писем"
+        queued = self.controller.enqueue_user_action(question_ids, action, title)
+        self.append_user_log(f"В очередь: {title}")
+        self._refresh_user_queue()
+        self.set_status(f"В очереди действий: {queued}")
+        if self._answer_thread and self._answer_thread.isRunning():
+            return
+        self._answer_thread = QuestionAnswerThread(self.controller)
+        self._answer_thread.log_line.connect(self.append_user_log)
+        self._answer_thread.queue_changed.connect(self._refresh_user_queue)
         self._answer_thread.finished_with_result.connect(self._on_answers_finished)
         self._answer_thread.start()
 
     def _on_answers_finished(self, result) -> None:
-        self._set_question_buttons_enabled(True)
+        self._refresh_user_queue()
         if not result.get("ok"):
             QMessageBox.warning(self, "Не удалось применить решение", result.get("error") or "Неизвестная ошибка")
         self.refresh_all()
+        busy, pending = self.controller.user_queue_snapshot()
+        if pending and not (self._answer_thread and self._answer_thread.isRunning()):
+            self._answer_thread = QuestionAnswerThread(self.controller)
+            self._answer_thread.log_line.connect(self.append_user_log)
+            self._answer_thread.queue_changed.connect(self._refresh_user_queue)
+            self._answer_thread.finished_with_result.connect(self._on_answers_finished)
+            self._answer_thread.start()
 
-    def _set_question_buttons_enabled(self, enabled: bool) -> None:
-        for button in self.question_action_buttons:
-            button.setEnabled(enabled)
+    def _refresh_user_queue(self) -> None:
+        busy, pending = self.controller.user_queue_snapshot()
+        self.user_queue_list.clear()
+        if busy:
+            self.user_queue_list.addItem(f"Сейчас: {busy}")
+        for title in pending:
+            self.user_queue_list.addItem(f"Ждёт: {title}")
+        if busy:
+            extra = f", в очереди ещё {len(pending)}" if pending else ""
+            self.user_queue_status.setText(f"Идёт работа: {busy}{extra}")
+        elif pending:
+            self.user_queue_status.setText(f"В очереди действий: {len(pending)}")
+        else:
+            self.user_queue_status.setText("Очередь действий пуста, работа не идёт")
 
     def _show_rule(self, current: QListWidgetItem, _previous=None) -> None:
         if not current:
@@ -818,6 +899,68 @@ class MainWindow(QMainWindow):
                 self.rules_list.setCurrentRow(row)
                 break
         QMessageBox.information(self, "Правила", "Правило сохранено.")
+
+    def _summarize_rules(self) -> None:
+        if self._summary_thread and self._summary_thread.isRunning():
+            QMessageBox.information(self, "Правила", "Сводка правил уже выполняется.")
+            return
+        self.summarize_rules_btn.setEnabled(False)
+        self.set_status("Суммаризирую правила...")
+        self.append_log("Суммаризирую правила локальной моделью")
+        self._summary_thread = RuleSummaryThread(self.controller)
+        self._summary_thread.finished_with_result.connect(self._on_rules_summarized)
+        self._summary_thread.start()
+
+    def _on_rules_summarized(self, result) -> None:
+        self.summarize_rules_btn.setEnabled(True)
+        self.refresh_all()
+        if isinstance(result, Exception):
+            QMessageBox.warning(self, "Правила", str(result))
+            return
+        for note in result.notes:
+            self.append_log(note)
+        if result.error and not result.summary:
+            QMessageBox.warning(self, "Правила", result.error)
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Сводка правил")
+        box = QVBoxLayout(dialog)
+        details = QTextEdit()
+        details.setReadOnly(True)
+        lines = [result.summary, ""]
+        if result.deleted_inactive:
+            lines.append(f"Удалено неактивных правил: {result.deleted_inactive}")
+        if result.has_category_changes():
+            lines.append("Предлагаемые изменения категорий:")
+            if result.category_personal:
+                lines.append(f"• Личное: {result.category_personal}")
+            if result.category_receipt:
+                lines.append(f"• Чек: {result.category_receipt}")
+            if result.category_spam:
+                lines.append(f"• Спам: {result.category_spam}")
+            if result.category_trash:
+                lines.append(f"• В корзину: {result.category_trash}")
+        if result.new_rule:
+            lines.append(
+                "Новое правило: "
+                f"{result.new_rule.name} → {ACTION_TITLES.get(result.new_rule.action, result.new_rule.action)}"
+            )
+        if result.error:
+            lines.append(result.error)
+        details.setPlainText("\n".join(lines))
+        box.addWidget(details)
+        buttons = QDialogButtonBox()
+        apply_btn = buttons.addButton("Применить предложения", QDialogButtonBox.AcceptRole)
+        buttons.addButton("Закрыть", QDialogButtonBox.RejectRole)
+        apply_btn.setEnabled(result.has_category_changes() or result.new_rule is not None)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        box.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.controller.apply_rule_summary(result)
+            self.refresh_all()
+            QMessageBox.information(self, "Правила", "Предложения добавлены. Новое правило сохранено выключенным.")
+        self.set_status("Сводка правил готова")
 
     def _save_category_rules(self) -> None:
         settings = self.controller.storage.load_settings()
