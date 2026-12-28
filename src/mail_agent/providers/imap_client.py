@@ -119,14 +119,19 @@ class ImapMailProvider:
                     uids.append(uid)
         return uids
 
-    def fetch_messages(self, uids: list[str]) -> list[EmailMessage]:
+    def fetch_messages(self, uids: list[str], progress=None) -> list[EmailMessage]:
         messages: list[EmailMessage] = []
-        for index in range(0, len(uids), self.fetch_batch_size):
+        total = len(uids)
+        if progress:
+            progress(0, total)
+        for index in range(0, total, self.fetch_batch_size):
             batch = uids[index : index + self.fetch_batch_size]
             fetched = self._fetch_batch(batch)
             if len(fetched) != len(batch):
                 fetched = [parsed for uid in batch if (parsed := self._fetch_uid(uid))]
             messages.extend(fetched)
+            if progress:
+                progress(len(messages), total)
         return messages
 
     def ensure_folder(self, folder: str) -> None:
