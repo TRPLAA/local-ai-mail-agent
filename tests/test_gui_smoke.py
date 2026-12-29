@@ -222,6 +222,7 @@ def test_settings_have_explanatory_tooltips(tmp_path, monkeypatch):
         window.lm_autostart_check,
         window.lm_autoselect_check,
         window.quit_on_close_check,
+        window.clear_data_btn,
         window.provider_combo,
         window.email_edit,
         window.password_edit,
@@ -288,6 +289,37 @@ def test_parallel_workers_defaults_to_two_and_is_saved(tmp_path, monkeypatch):
     window._save_settings()
     app.processEvents()
     assert controller.storage.load_settings().parallel_workers == 3
+    window.tray.hide()
+    window.hide()
+
+
+def test_clear_data_button_wipes_local_accounts(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-clear-data"])
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.question",
+        lambda *args, **kwargs: __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.Yes,
+    )
+    monkeypatch.setattr(
+        "mail_agent.gui.main_window.QMessageBox.information",
+        lambda *args, **kwargs: None,
+    )
+    controller = AppController()
+    controller.secrets.backend = __import__(
+        "mail_agent.secrets_store", fromlist=["MemorySecretBackend"]
+    ).MemorySecretBackend()
+    from mail_agent.models import Account
+
+    account = Account(id="acc-clear", email="clear@example.com", provider="gmail", imap_host="imap.gmail.com")
+    controller.save_account(account, "secret")
+    window = MainWindow(controller)
+    window.refresh_all()
+    assert window.accounts_list.count() == 1
+    window.clear_data_btn.click()
+    app.processEvents()
+    assert window.accounts_list.count() == 0
+    assert controller.storage.list_accounts() == []
     window.tray.hide()
     window.hide()
 
