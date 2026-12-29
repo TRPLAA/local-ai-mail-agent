@@ -39,6 +39,8 @@ def test_question_actions_are_colored_and_on_top(tmp_path, monkeypatch):
     for button in buttons:
         assert not button.icon().isNull()
         assert "background-color:" in button.styleSheet()
+    assert window.questions_splitter.count() == 3
+    assert window.refresh_questions_btn.text() == "Обновить список"
     window.tray.hide()
     window.hide()
 
@@ -87,6 +89,37 @@ def test_question_action_applies_to_several_selected_emails(tmp_path, monkeypatc
         app.processEvents()
     assert called == [(["q1", "q2"], "trash")] or called == [(["q2", "q1"], "trash")]
     assert "В очередь:" in window.user_action_log.toPlainText()
+    window.tray.hide()
+    window.hide()
+
+
+def test_refresh_questions_button_reloads_pending_list(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "gui-data"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["mail-agent-refresh-questions"])
+    controller = AppController()
+    window = MainWindow(controller)
+    window.refresh_all()
+    assert window.questions_list.count() == 0
+    controller.storage.add_question(
+        PendingQuestion(
+            id="q-refresh",
+            account_id="acc",
+            uid="9",
+            message_id="<9>",
+            sender="a@b.c",
+            subject="Новый вопрос",
+            snippet="текст",
+            reason="?",
+        )
+    )
+    assert window.questions_list.count() == 0
+    window.refresh_questions_btn.click()
+    app.processEvents()
+    assert window.questions_list.count() == 1
+    assert "Новый вопрос" in window.questions_list.item(0).text()
+    window.questions_splitter.setSizes([180, 120, 140])
+    assert window.questions_splitter.sizes()[0] > 0
     window.tray.hide()
     window.hide()
 

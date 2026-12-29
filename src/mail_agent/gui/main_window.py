@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QDoubleSpinBox,
+    QSplitter,
     QSystemTrayIcon,
     QTabWidget,
     QTextEdit,
@@ -371,9 +372,33 @@ class MainWindow(QMainWindow):
             buttons.addWidget(btn)
             self.question_action_buttons.append(btn)
         layout.addLayout(buttons)
-        layout.addWidget(QLabel("Письма, по которым модель не смогла принять решение. Можно выбрать несколько: Ctrl или Shift."))
-        layout.addWidget(self.questions_list)
-        layout.addWidget(self.question_details)
+        header = QHBoxLayout()
+        header.addWidget(
+            QLabel("Письма, по которым модель не смогла принять решение. Можно выбрать несколько: Ctrl или Shift.")
+        )
+        self.refresh_questions_btn = QPushButton("Обновить список")
+        self.refresh_questions_btn.setToolTip(
+            "Заново загружает письма с вопросами из локальной базы. "
+            "Нужна, если список устарел после проверки почты или ответа на вопросы."
+        )
+        self.refresh_questions_btn.clicked.connect(lambda: self._refresh_questions())
+        header.addWidget(self.refresh_questions_btn)
+        layout.addLayout(header)
+
+        self.questions_splitter = QSplitter(Qt.Vertical)
+        self.questions_splitter.setChildrenCollapsible(False)
+        self.questions_splitter.setToolTip("Потяните разделитель, чтобы изменить высоту списка, карточки письма, очереди и журнала.")
+
+        list_pane = QWidget()
+        list_layout = QVBoxLayout(list_pane)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.addWidget(self.questions_list)
+
+        details_pane = QWidget()
+        details_layout = QVBoxLayout(details_pane)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.addWidget(self.question_details)
+
         self.user_queue_status = QLabel("Очередь действий пуста, работа не идёт")
         self.user_queue_status.setWordWrap(True)
         self.user_queue_status.setToolTip(
@@ -384,11 +409,37 @@ class MainWindow(QMainWindow):
         self.user_action_log = QTextEdit()
         self.user_action_log.setReadOnly(True)
         self.user_action_log.setToolTip("Журнал только ваших действий. Действия модели пишутся на вкладке «Состояние».")
-        layout.addWidget(self.user_queue_status)
-        layout.addWidget(QLabel("Очередь действий пользователя"))
-        layout.addWidget(self.user_queue_list)
-        layout.addWidget(QLabel("Лог действий пользователя"))
-        layout.addWidget(self.user_action_log)
+
+        queue_pane = QWidget()
+        queue_layout = QVBoxLayout(queue_pane)
+        queue_layout.setContentsMargins(0, 0, 0, 0)
+        queue_layout.addWidget(self.user_queue_status)
+        self.questions_bottom_splitter = QSplitter(Qt.Vertical)
+        self.questions_bottom_splitter.setChildrenCollapsible(False)
+        queue_box = QWidget()
+        queue_box_layout = QVBoxLayout(queue_box)
+        queue_box_layout.setContentsMargins(0, 0, 0, 0)
+        queue_box_layout.addWidget(QLabel("Очередь действий пользователя"))
+        queue_box_layout.addWidget(self.user_queue_list)
+        log_box = QWidget()
+        log_box_layout = QVBoxLayout(log_box)
+        log_box_layout.setContentsMargins(0, 0, 0, 0)
+        log_box_layout.addWidget(QLabel("Лог действий пользователя"))
+        log_box_layout.addWidget(self.user_action_log)
+        self.questions_bottom_splitter.addWidget(queue_box)
+        self.questions_bottom_splitter.addWidget(log_box)
+        self.questions_bottom_splitter.setStretchFactor(0, 1)
+        self.questions_bottom_splitter.setStretchFactor(1, 1)
+        queue_layout.addWidget(self.questions_bottom_splitter)
+
+        self.questions_splitter.addWidget(list_pane)
+        self.questions_splitter.addWidget(details_pane)
+        self.questions_splitter.addWidget(queue_pane)
+        self.questions_splitter.setStretchFactor(0, 3)
+        self.questions_splitter.setStretchFactor(1, 2)
+        self.questions_splitter.setStretchFactor(2, 2)
+        self.questions_splitter.setSizes([240, 160, 180])
+        layout.addWidget(self.questions_splitter, 1)
         self.tabs.addTab(page, "Вопросы")
         self._refresh_user_queue()
 
@@ -715,11 +766,19 @@ class MainWindow(QMainWindow):
             self.accounts_list.addItem(item)
 
     def _refresh_questions(self) -> None:
+        selected_ids = {
+            item.data(Qt.UserRole)
+            for item in self.questions_list.selectedItems()
+            if item.data(Qt.UserRole)
+        }
         self.questions_list.clear()
         for question in self.controller.storage.list_pending_questions():
             item = QListWidgetItem(f"{question.subject} — {question.sender}")
             item.setData(Qt.UserRole, question.id)
             self.questions_list.addItem(item)
+            if question.id in selected_ids:
+                item.setSelected(True)
+        self._show_selected_questions()
 
     def _refresh_rules(self) -> None:
         selected_id = ""
