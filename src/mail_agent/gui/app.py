@@ -11,6 +11,7 @@ from typing import Optional
 
 from mail_agent.autostart import AutostartManager
 from mail_agent.classifier import Classifier, build_system_prompt
+from mail_agent.data_cleanup import clear_user_data
 from mail_agent.engine import MailEngine
 from mail_agent.llm.lmstudio import LmStudioClient
 from mail_agent.llm.lmstudio_runtime import LmStudioRuntime, LmStudioRuntimeError, RuntimeResult
@@ -73,6 +74,16 @@ class AppController:
     def delete_account(self, account_id: str) -> None:
         self.storage.delete_account(account_id)
         self.secrets.delete_password(account_id)
+
+    def clear_all_data(self) -> None:
+        if self._busy or self._lm_busy:
+            raise RuntimeError("Дождитесь окончания текущей проверки или запуска LM Studio")
+        with self._user_queue_lock:
+            if self._user_queue or self._user_busy_label:
+                raise RuntimeError("Дождитесь окончания очереди действий пользователя")
+        clear_user_data(self.storage, self.secrets, self.autostart)
+        self.storage = Storage()
+        self.reload_engine()
 
     def save_settings(self, settings: AppSettings) -> None:
         self.storage.save_settings(settings)

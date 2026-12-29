@@ -539,6 +539,12 @@ class MainWindow(QMainWindow):
             "Если программа ещё не готова, делается до 5 попыток. Не меняет сохранённые настройки."
         )
         start_lm_btn.clicked.connect(self.start_lm_studio_bootstrap)
+        self.clear_data_btn = QPushButton("Очистить данные приложения")
+        self.clear_data_btn.setToolTip(
+            "Удаляет аккаунты, пароли, правила, вопросы, настройки и журнал. "
+            "Письма в почтовых ящиках не трогает. После очистки агент запускается как в первый раз."
+        )
+        self.clear_data_btn.clicked.connect(self._clear_app_data)
         _add_tipped_row(
             form,
             "Адрес LM Studio",
@@ -604,6 +610,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.quit_on_close_check)
         form.addRow(save_btn)
         form.addRow(start_lm_btn)
+        form.addRow(self.clear_data_btn)
         hint = QLabel(
             "Письма анализирует только локальная модель LM Studio. "
             "При старте агент сам запускает LM Studio и загружает модель, "
@@ -999,3 +1006,24 @@ class MainWindow(QMainWindow):
         self.controller.save_settings(settings)
         self._restart_timer()
         QMessageBox.information(self, "Настройки", "Настройки сохранены.")
+
+    def _clear_app_data(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Очистить данные",
+            "Удалить все локальные данные агента: аккаунты, пароли, правила, вопросы, настройки и журнал?\n"
+            "Письма в почте останутся на месте.",
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            self.controller.clear_all_data()
+        except Exception as exc:
+            QMessageBox.warning(self, "Очистить данные", str(exc))
+            return
+        self.refresh_all()
+        self.log_view.clear()
+        self.user_action_log.clear()
+        self.set_status("Данные приложения очищены")
+        self.append_log("Данные приложения очищены")
+        QMessageBox.information(self, "Очистить данные", "Локальные данные агента удалены.")

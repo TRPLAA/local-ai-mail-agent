@@ -59,6 +59,8 @@ class WinRegBackend:
 
 
 def launch_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{Path(sys.executable).resolve()}"'
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
     executable = pythonw if pythonw.exists() else python
