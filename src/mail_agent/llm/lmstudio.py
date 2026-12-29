@@ -69,6 +69,14 @@ class LmStudioClient:
                 payload = response.json()
         except httpx.ConnectError as exc:
             raise LmStudioOffline("LM Studio не запущен или недоступен по указанному адресу") from exc
+        except httpx.HTTPStatusError as exc:
+            details = (exc.response.text or "").strip().replace("\n", " ")
+            if len(details) > 400:
+                details = details[:400] + "…"
+            message = f"Ошибка запроса к LM Studio: {exc.response.status_code}"
+            if details:
+                message += f". {details}"
+            raise LmStudioError(message) from exc
         except httpx.HTTPError as exc:
             raise LmStudioError(f"Ошибка запроса к LM Studio: {exc}") from exc
 

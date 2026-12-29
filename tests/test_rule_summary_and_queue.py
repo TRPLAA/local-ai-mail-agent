@@ -103,10 +103,51 @@ def test_controller_summarizes_inactive_rules_before_deleting_them(tmp_path, mon
 
     assert "ads.example" in fake.last_user_prompt
     assert "[неактивно]" in fake.last_user_prompt
-    assert proposal.deleted_inactive == 1
+    assert proposal.inactive_count == 1
+    assert proposal.deleted_inactive == 0
+    assert controller.storage.get_rule("off") is not None
+    deleted = controller.apply_rule_summary(proposal)
+    assert deleted == 1
     assert controller.storage.get_rule("off") is None
     assert controller.storage.get_rule("on") is not None
     controller.storage.close()
+
+
+def test_failed_summary_does_not_delete_inactive_rules(tmp_path, monkeypatch):
+    from mail_agent.llm.lmstudio import LmStudioError
+
+    monkeypatch.setenv("MAIL_AGENT_DATA_DIR", str(tmp_path / "agent-data-error"))
+    controller = AppController()
+    controller.storage.save_rule(Rule(id="off", name="Реклама", action="spam", enabled=False, match_from="ads.example"))
+    controller.rule_summarizer = RuleSummarizer(FakeLm(error=LmStudioError("Ошибка запроса к LM Studio: 400")))
+
+    proposal = controller.summarize_rules()
+
+    assert "400" in proposal.error
+    assert controller.storage.get_rule("off") is not None
+    controller.storage.close()
+
+
+def test_large_rule_list_is_summarized_in_parts():
+    fake = FakeLm(
+        payload={
+            "summary": "Повторяются чеки и реклама.",
+            "category_personal": "",
+            "category_receipt": "",
+            "category_spam": "",
+            "category_trash": "",
+            "new_rule": None,
+        }
+    )
+    rules = [
+        Rule(id=str(index), name=f"Правило {index}", action="spam", enabled=False, match_from=f"sender{index}@example.com")
+        for index in range(31)
+    ]
+    proposal = RuleSummarizer(fake).summarize(AppSettings(), rules)
+
+    assert proposal.error == ""
+    assert fake.calls == 3
+    assert proposal.inactive_count == 31
 
 
 def test_rule_summarizer_reports_offline_model():
