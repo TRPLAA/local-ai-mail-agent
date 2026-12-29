@@ -246,19 +246,16 @@ class AppController:
     def summarize_rules(self) -> RuleSummaryProposal:
         settings = self.storage.load_settings()
         rules = self.storage.list_rules()
-        proposal = self.rule_summarizer.summarize(settings, rules)
-        deleted = self.storage.delete_disabled_rules()
-        proposal.deleted_inactive = deleted
-        if deleted:
-            proposal.notes.append(f"Удалено неактивных правил: {deleted}")
-        return proposal
+        return self.rule_summarizer.summarize(settings, rules)
 
-    def apply_rule_summary(self, proposal: RuleSummaryProposal) -> None:
+    def apply_rule_summary(self, proposal: RuleSummaryProposal) -> int:
         settings = self.storage.load_settings()
         apply_rule_summary(settings, proposal)
         self.save_settings(settings)
+        deleted = self.storage.delete_disabled_rules()
         if proposal.new_rule:
             self.storage.save_rule(proposal.new_rule)
+        return deleted
 
     def begin_shutdown(self) -> None:
         self._shutting_down = True

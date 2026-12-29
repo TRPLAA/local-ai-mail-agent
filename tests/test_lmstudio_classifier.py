@@ -99,6 +99,26 @@ def test_lm_studio_client_uses_local_openai_api():
     assert payload["action"] == "receipt"
 
 
+def test_lm_studio_http_error_includes_response_body():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(400, text='{"error":"context length exceeded"}')
+        return httpx.Response(200, json={"data": []})
+
+    client = LmStudioClient(
+        base_url="http://127.0.0.1:1234/v1",
+        model="qwen-local",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        client.chat_json("sys", "user")
+    except Exception as exc:
+        assert "400" in str(exc)
+        assert "context length exceeded" in str(exc)
+    else:
+        raise AssertionError("ожидалась ошибка LM Studio")
+
+
 def test_classifier_uses_model_payload():
     classifier = Classifier(
         FakeLm(payload={"action": "personal", "confidence": 0.95, "reason": "друг"}),

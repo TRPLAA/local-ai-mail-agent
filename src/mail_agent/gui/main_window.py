@@ -487,7 +487,8 @@ class MainWindow(QMainWindow):
         self.summarize_rules_btn = QPushButton("Суммаризировать правила")
         self.summarize_rules_btn.setToolTip(
             "Локальная модель проходит по всем правилам, включая неактивные, делает сводку "
-            "и предлагает изменить категории или создать новое правило. После анализа неактивные правила удаляются."
+            "и предлагает изменить категории или создать новое правило. "
+            "Неактивные правила удаляются только после нажатия «Применить предложения»."
         )
         self.summarize_rules_btn.clicked.connect(self._summarize_rules)
         category_form.addRow(self.summarize_rules_btn)
@@ -994,8 +995,11 @@ class MainWindow(QMainWindow):
         details = QTextEdit()
         details.setReadOnly(True)
         lines = [result.summary, ""]
-        if result.deleted_inactive:
-            lines.append(f"Удалено неактивных правил: {result.deleted_inactive}")
+        if result.inactive_count:
+            lines.append(
+                f"Неактивных правил: {result.inactive_count}. "
+                "Они будут удалены только после нажатия «Применить предложения»."
+            )
         if result.has_category_changes():
             lines.append("Предлагаемые изменения категорий:")
             if result.category_personal:
@@ -1018,14 +1022,23 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox()
         apply_btn = buttons.addButton("Применить предложения", QDialogButtonBox.AcceptRole)
         buttons.addButton("Закрыть", QDialogButtonBox.RejectRole)
-        apply_btn.setEnabled(result.has_category_changes() or result.new_rule is not None)
+        apply_btn.setEnabled(
+            not result.error
+            and (result.has_category_changes() or result.new_rule is not None or result.inactive_count > 0)
+        )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         box.addWidget(buttons)
         if dialog.exec() == QDialog.Accepted:
-            self.controller.apply_rule_summary(result)
+            deleted = self.controller.apply_rule_summary(result)
             self.refresh_all()
-            QMessageBox.information(self, "Правила", "Предложения добавлены. Новое правило сохранено выключенным.")
+            QMessageBox.information(
+                self,
+                "Правила",
+                "Предложения применены. "
+                + (f"Удалено неактивных правил: {deleted}. " if deleted else "")
+                + ("Новое правило сохранено выключенным." if result.new_rule else ""),
+            )
         self.set_status("Сводка правил готова")
 
     def _save_category_rules(self) -> None:
